@@ -1,0 +1,61 @@
+name: Pruebas y comparativa
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      escala:
+        description: "Tamaño de los datos sintéticos (1 = decenas de MB)"
+        default: "1"
+      repeticiones:
+        description: "Pasadas por formato (se da la mediana)"
+        default: "3"
+
+jobs:
+  windows:
+    name: Windows (ccb.exe con csc de .NET Framework)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compilar
+        run: powershell -ExecutionPolicy Bypass -File .\Compilar.ps1
+      - name: Pruebas del formato (Probar.ps1)
+        run: powershell -ExecutionPolicy Bypass -File .\pruebas\Probar.ps1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Pruebas de la comparativa
+        run: python -m unittest discover -s pruebas/comparativa -v
+
+  linux:
+    name: Linux (dotnet) + comparativa
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Herramientas de compresión
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq zstd brotli lz4 7zip zip unzip xz-utils bzip2
+      - name: Compilar
+        run: dotnet build src/ccb.csproj -c Release -o dist
+      - name: Pruebas de la comparativa
+        run: python -m unittest discover -s pruebas/comparativa -v
+      - name: Comparativa
+        run: >
+          python pruebas/comparativa/comparar.py
+          --escala "${{ github.event.inputs.escala || '0.1' }}"
+          --repeticiones "${{ github.event.inputs.repeticiones || '1' }}"
+          --salida resultados
+      - name: Resumen
+        if: always()
+        run: test -f resultados/RESULTADOS.md && cat resultados/RESULTADOS.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: comparativa-linux
+          path: resultados/

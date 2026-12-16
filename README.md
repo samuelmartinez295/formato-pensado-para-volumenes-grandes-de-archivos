@@ -31,8 +31,11 @@ Detalle: [docs/COMPARATIVA.md](docs/COMPARATIVA.md) (características frente a t
 | [src/Ccb.cs](src/Ccb.cs) | `ccb.exe`: crear, extraer, verificar y listar (C# 5, .NET Framework 4.5+) |
 | [web/Restaurar_CCB.html](web/Restaurar_CCB.html) | Restaurador para el navegador, en un solo archivo y sin conexión |
 | [Compilar.ps1](Compilar.ps1) | Compila `dist\ccb.exe` con el compilador que trae Windows |
+| [src/ccb.csproj](src/ccb.csproj) | Compila `ccb` para Linux, macOS o Windows con el SDK de .NET 8+ |
 | [pruebas/Probar.ps1](pruebas/Probar.ps1) | Pruebas automáticas (ida y vuelta, daños, rutas peligrosas…) |
 | [pruebas/Comparar.ps1](pruebas/Comparar.ps1) | Mide CCB frente a los formatos de `tar.exe` |
+| [pruebas/comparativa/](pruebas/comparativa/README.md) | Comparativa automática multiplataforma (Python): 13 formatos, integridad, memoria y recuperación tras daños, con pruebas e informe |
+| [.github/workflows/pruebas.yml](.github/workflows/pruebas.yml) | CI: pruebas en Windows y Linux y comparativa en cada cambio |
 
 ## Compilar y probar
 
@@ -42,6 +45,14 @@ Solo hace falta Windows 10 u 11. No se descarga nada.
 powershell -ExecutionPolicy Bypass -File .\Compilar.ps1
 powershell -ExecutionPolicy Bypass -File .\pruebas\Probar.ps1
 powershell -ExecutionPolicy Bypass -File .\pruebas\Comparar.ps1
+```
+
+En Linux o macOS (o en Windows con el SDK de .NET 8+ y Python 3.10+):
+
+```bash
+dotnet build src/ccb.csproj -c Release -o dist
+python -m unittest discover -s pruebas/comparativa -v
+python pruebas/comparativa/comparar.py --rapido     # o sin --rapido para la comparativa completa
 ```
 
 ## Uso
@@ -77,7 +88,7 @@ La página tiene bloqueada cualquier conexión de red (política de seguridad `d
 - Los repetidos se buscan dentro de cada copia, no entre copias distintas.
 - No cifra.
 - Extraer muchos archivos pequeños es 3–4 veces más lento que con `tar`.
-- `ccb.exe` es solo para Windows. El restaurador del navegador funciona en cualquier sistema.
+- `ccb.exe` compilado con `Compilar.ps1` es para Windows; con `dotnet build src/ccb.csproj` funciona también en Linux y macOS (sin conservar los atributos de Windows). El restaurador del navegador funciona en cualquier sistema.
 
 ## Licencia
 

@@ -6,3 +6,8 @@ dist/
 # Copias de prueba
 *.ccb
 *.ccbx
+
+# Compilación con dotnet y resultados locales de la comparativa
+src/bin/
+src/obj/
+__pycache__/

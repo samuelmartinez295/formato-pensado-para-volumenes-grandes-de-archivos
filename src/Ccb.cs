@@ -50,6 +50,17 @@ static class F
     public static DateTime DeMs(long ms) { return Epoca.AddMilliseconds(ms); }
 }
 
+// SHA-256: con csc.exe de .NET Framework se usa CNG (mucho más rápido que SHA256Managed);
+// con el SDK de .NET (Linux, macOS, Windows), SHA256.Create() ya usa la implementación nativa del sistema.
+static class Sha
+{
+#if NETCOREAPP
+    public static SHA256 Nuevo() { return SHA256.Create(); }
+#else
+    public static SHA256 Nuevo() { return new SHA256Cng(); }
+#endif
+}
+
 static class Crc32
 {
     static readonly uint[] Tabla = Crear();
@@ -404,7 +415,7 @@ class Creador
     {
         Bloque b = new Bloque();
         b.Clase = F.DATOS; b.Tipo = tipo; b.Id = id; b.Desplazamiento = desp; b.TamOriginal = raw.Length;
-        using (SHA256Cng sha = new SHA256Cng()) b.Hash = sha.ComputeHash(raw);
+        using (SHA256 sha = Sha.Nuevo()) b.Hash = sha.ComputeHash(raw);
         if (comp)
         {
             MemoryStream ms = new MemoryStream(raw.Length / 2 + 64);
@@ -428,7 +439,7 @@ class Creador
     void Escribir(Escritor esc)
     {
         Dictionary<string, KeyValuePair<int, long>> vistos = new Dictionary<string, KeyValuePair<int, long>>();
-        SHA256Cng huella = null;
+        SHA256 huella = null;
         try
         {
             foreach (Task<Bloque> t in cola.GetConsumingEnumerable(cancelar.Token))
@@ -443,7 +454,7 @@ class Creador
                         EntradaIndice e = new EntradaIndice();
                         e.Clase = (byte)b.Clase; e.Tipo = b.Tipo; e.Parte = parte; e.Pos = pos; e.Tamano = b.Tamano; e.Mtime = b.Mtime; e.Ruta = b.Ruta;
                         indice.Add(e);
-                        if (b.Clase == F.ARCHIVO) { if (huella != null) huella.Dispose(); huella = new SHA256Cng(); }
+                        if (b.Clase == F.ARCHIVO) { if (huella != null) huella.Dispose(); huella = Sha.Nuevo(); }
                         break;
                     case F.DATOS:
                         string clave = Convert.ToBase64String(b.Hash);
@@ -669,7 +680,7 @@ class Restaurador
 
     class Actual
     {
-        public uint Id; public string Ruta, Destino; public FileStream S; public SHA256Cng Huella;
+        public uint Id; public string Ruta, Destino; public FileStream S; public SHA256 Huella;
         public bool Saltar, Danado; public long Mtime; public uint Atributos; public long Esperado, Escrito;
     }
     Actual a;
@@ -687,7 +698,7 @@ class Restaurador
             if (p.Length == 0 || p == "." || p == ".." || p.IndexOfAny(Invalidos) >= 0) return null;
             foreach (char c in p) if (c < 32) return null;
         }
-        return string.Join("\\", partes);
+        return string.Join(Path.DirectorySeparatorChar.ToString(), partes);
     }
 
     public int Ejecutar()
@@ -765,7 +776,7 @@ class Restaurador
         a.Id = F.L32(d, 0); a.Esperado = (long)F.L64(d, 4); a.Mtime = (long)F.L64(d, 12); a.Atributos = F.L32(d, 20);
         a.Ruta = Encoding.UTF8.GetString(d, 26, Math.Min(F.L16(d, 24), d.Length - 26));
         vistos.Add(a.Ruta);
-        a.Huella = new SHA256Cng();
+        a.Huella = Sha.Nuevo();
         if (Solo != null && !Solo.IsMatch(a.Ruta)) { a.Saltar = true; return; }
         string seg = RutaSegura(a.Ruta);
         if (seg == null) { Salida.Aviso("ruta no válida, se omite: " + a.Ruta); a.Saltar = true; return; }
@@ -807,7 +818,7 @@ class Restaurador
         a.Escrito = desp + raw.Length;
     }
 
-    static byte[] SHA256Hash(byte[] b) { using (SHA256Cng s = new SHA256Cng()) return s.ComputeHash(b); }
+    static byte[] SHA256Hash(byte[] b) { using (SHA256 s = Sha.Nuevo()) return s.ComputeHash(b); }
 
     static byte[] Descomprimir(Registro r, int tam)
     {

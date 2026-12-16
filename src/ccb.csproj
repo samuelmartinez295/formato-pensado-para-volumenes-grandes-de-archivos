@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Compilación multiplataforma (Linux, macOS y Windows) con el SDK de .NET 8 o posterior:
+      dotnet build src/ccb.csproj -c Release -o dist
+    En Windows sin instalar nada sigue sirviendo Compilar.ps1 (csc.exe de .NET Framework).
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <RollForward>Major</RollForward>
+    <AssemblyName>ccb</AssemblyName>
+    <RootNamespace>Ccb</RootNamespace>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- CA1416: SHA256Cng solo existe en Windows; Sha.Nuevo() usa otra implementación fuera de Windows -->
+    <NoWarn>$(NoWarn);CA1416;SYSLIB0021;SYSLIB0045</NoWarn>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Ccb.cs" />
+  </ItemGroup>
+</Project>
