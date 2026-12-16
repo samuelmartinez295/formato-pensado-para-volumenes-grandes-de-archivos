@@ -17,6 +17,8 @@ function Comprobar([string]$Nombre, [bool]$Ok, [string]$Detalle = '') {
     else { Write-Host "FALLA  $Nombre  $Detalle" -ForegroundColor Red; $script:Fallos++ }
 }
 function Huellas([string]$Dir) {
+    # Ruta larga: en GitHub Actions %TEMP% es una ruta 8.3 (RUNNER~1) y FullName la devuelve larga
+    $Dir = (Get-Item -LiteralPath $Dir).FullName
     Get-ChildItem -LiteralPath $Dir -Recurse -Force | ForEach-Object {
         $rel = $_.FullName.Substring($Dir.Length)
         if ($_.PSIsContainer) { "$rel/" }
