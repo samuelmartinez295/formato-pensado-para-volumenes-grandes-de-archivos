@@ -1,0 +1,8 @@
+# Se genera con Compilar.ps1
+dist/
+*.exe
+*.pdb
+
+# Copias de prueba
+*.ccb
+*.ccbx

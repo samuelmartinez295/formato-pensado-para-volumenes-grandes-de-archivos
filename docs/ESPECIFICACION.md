@@ -1,0 +1,167 @@
+# Formato CCB v1 (Copia por fragmentos)
+
+Especificación completa del formato. Con este documento se puede escribir un restaurador en cualquier lenguaje sin depender de `ccb.exe`.
+
+Todos los números son **little-endian**. Las rutas van en **UTF-8**, relativas, con `/` como separador.
+
+## 1. Archivos de una copia
+
+| Archivo | Contenido |
+|---|---|
+| `Nombre.001.ccb`, `Nombre.002.ccb`, … | Las partes con los datos. Cada una se puede leer por separado. |
+| `Nombre.ccbx` | Índice opcional para listar y restaurar archivos sueltos sin recorrer las partes. Si se pierde, se reconstruye leyendo las partes. |
+| `Restaurar_CCB.html` | Restaurador que funciona en el navegador sin conexión. |
+
+## 2. Cabecera de cada parte (32 bytes)
+
+| Desplazamiento | Tamaño | Campo |
+|---|---|---|
+| 0 | 4 | Firma `CCB1` (ASCII) |
+| 4 | 2 | Versión del formato = 1 |
+| 6 | 2 | Tamaño de esta cabecera = 32 |
+| 8 | 16 | Identificador de la copia (igual en todas sus partes) |
+| 24 | 4 | Número de esta parte (empieza en 1) |
+| 28 | 4 | Total de partes (0 si la copia no se terminó) |
+
+Las partes se ordenan por este número, no por el nombre del archivo. Por eso se pueden reconstruir aunque se renombren.
+
+## 3. Registros
+
+Después de la cabecera, cada parte contiene una secuencia de registros. **Ningún registro se reparte entre dos partes.** Cada registro tiene una cabecera fija de 16 bytes seguida de su contenido:
+
+| Desplazamiento | Tamaño | Campo |
+|---|---|---|
+| 0 | 2 | Clase de registro (sección 4) |
+| 2 | 2 | Tipo de archivo (sección 6) |
+| 4 | 1 | Método: 0 = guardado tal cual, 1 = Deflate sin cabecera (RFC 1951). Reservados: 2 = Zstandard, 3 = LZMA2. |
+| 5 | 3 | Opciones (reservado, 0). El bit 0 queda reservado para el cifrado. |
+| 8 | 4 | Longitud del contenido en bytes |
+| 12 | 4 | CRC-32 (IEEE, el de ZIP) de los bytes 0–11 de la cabecera seguidos del contenido |
+
+El máximo de un fragmento es de 4 MiB, así que ningún contenido supera 4 MiB + 64 bytes.
+
+## 4. Clases de registro
+
+### 1 · ARCHIVO: empieza un archivo
+| Tamaño | Campo |
+|---|---|
+| 4 | Identificador del archivo dentro de la copia |
+| 8 | Tamaño original en bytes |
+| 8 | Fecha de modificación: milisegundos desde 1970-01-01 UTC (con signo) |
+| 4 | Atributos de Windows |
+| 2 | Longitud de la ruta en bytes |
+| n | Ruta (UTF-8) |
+
+### 2 · DATOS: un fragmento del archivo
+| Tamaño | Campo |
+|---|---|
+| 4 | Identificador del archivo |
+| 8 | Posición del fragmento dentro del archivo original |
+| 4 | Tamaño original del fragmento |
+| n | Datos, comprimidos con el método de la cabecera |
+
+### 3 · REFERENCIA: fragmento repetido (deduplicación)
+Indica que el fragmento es idéntico a otro ya guardado y dónde encontrarlo.
+| Tamaño | Campo |
+|---|---|
+| 4 | Identificador del archivo |
+| 8 | Posición del fragmento dentro del archivo original |
+| 4 | Tamaño original del fragmento |
+| 4 | Parte donde está el registro DATOS original |
+| 8 | Posición de ese registro dentro de la parte |
+
+### 4 · FIN_ARCHIVO: termina un archivo
+| Tamaño | Campo |
+|---|---|
+| 4 | Identificador del archivo |
+| 32 | Huella del archivo (sección 5) |
+
+### 5 · CARPETA: carpeta (también las vacías)
+| Tamaño | Campo |
+|---|---|
+| 8 | Fecha de modificación (milisegundos desde 1970, UTC) |
+| 4 | Atributos de Windows |
+| 2 | Longitud de la ruta |
+| n | Ruta (UTF-8) |
+
+### 255 · FIN_COPIA: último registro de la última parte
+| Tamaño | Campo |
+|---|---|
+| 4 | Número de archivos |
+| 4 | Número de carpetas |
+| 8 | Bytes originales |
+| 8 | Bytes ocupados por los datos guardados |
+| 8 | Bytes ahorrados por fragmentos repetidos |
+
+Los registros de un archivo van siempre seguidos: ARCHIVO, luego sus DATOS o REFERENCIA en orden de posición, y por último FIN_ARCHIVO. Un restaurador que ignore las clases que no conoce seguirá funcionando con versiones futuras.
+
+## 5. Huella del archivo
+
+Huella = SHA-256 de la concatenación de los SHA-256 de cada fragmento **sin comprimir**, en orden. Se puede comprobar fragmento a fragmento, sin tener el archivo entero en memoria. El archivo de 0 bytes tiene la huella SHA-256 de una cadena vacía.
+
+## 6. Tipo de archivo (16 bits)
+
+El byte alto es la categoría y el bajo la posición de la extensión en su lista (empezando en 1; 0 = extensión no listada). El tipo decide el método: las categorías "ya comprimido" se guardan tal cual. En el resto se intenta Deflate y, si no reduce al menos un 3 %, también se guarda tal cual.
+
+| Cat. | Nombre | ¿Se comprime? | Extensiones, en orden |
+|---|---|---|---|
+| 0x00 | Otro | Sí | (cualquier otra) |
+| 0x01 | Texto | Sí | txt csv log json xml html htm md ini cfg conf yml yaml ps1 bat cmd cs js ts py java c cpp h sql css svg reg |
+| 0x02 | Documento | Sí | doc xls ppt rtf pub vsd wpd |
+| 0x03 | Documento Office/ODF | No | docx xlsx pptx odt ods odp epub |
+| 0x04 | PDF | Sí | pdf |
+| 0x05 | Imagen sin comprimir | Sí | bmp tif tiff psd raw cr2 nef arw dng ico |
+| 0x06 | Imagen comprimida | No | jpg jpeg png gif webp heic heif avif jxl |
+| 0x07 | Audio sin comprimir | Sí | wav aiff aif |
+| 0x08 | Audio comprimido | No | mp3 aac m4a ogg opus flac wma |
+| 0x09 | Vídeo | No | mp4 mkv avi mov wmv webm m4v mpg mpeg |
+| 0x0A | Archivo comprimido | No | zip 7z rar gz tgz xz zst bz2 cab ccb lz4 jar apk |
+| 0x0B | Programa | Sí | exe dll sys msi ocx |
+| 0x0C | Base de datos o correo | Sí | db sqlite mdb accdb pst ost dbf sdf |
+| 0x0D | Imagen de disco | Sí | iso vhd vhdx vmdk img qcow2 |
+
+## 7. Fragmentación y deduplicación
+
+- Los archivos se cortan **por contenido** (hash *gear*, con un mínimo de 256 KiB, un máximo de 4 MiB y un tamaño medio de unos 1,25 MiB). Si se inserta texto al principio de un archivo, solo cambian los fragmentos de alrededor.
+- Antes de guardar un fragmento se calcula su SHA-256. Si ya se guardó uno igual, se escribe un registro REFERENCIA en lugar de los datos.
+- El restaurador no necesita saber cómo se cortó: solo junta los fragmentos.
+
+## 8. Índice `.ccbx`
+
+| Tamaño | Campo |
+|---|---|
+| 4 | Firma `CCBX` |
+| 2 | Versión = 1 |
+| 2 | Tamaño de la cabecera = 32 |
+| 16 | Identificador de la copia |
+| 4 | Total de partes |
+| 4 | Número de entradas |
+| 4 | Longitud del cuerpo comprimido |
+| 4 | CRC-32 del cuerpo comprimido |
+| n | Cuerpo comprimido con Deflate sin cabecera |
+
+Cada entrada del cuerpo:
+
+| Tamaño | Campo |
+|---|---|
+| 1 | Clase (1 = archivo, 5 = carpeta) |
+| 2 | Tipo de archivo |
+| 4 | Parte donde está su registro ARCHIVO o CARPETA |
+| 8 | Posición de ese registro |
+| 8 | Tamaño original |
+| 8 | Fecha de modificación (milisegundos desde 1970, UTC) |
+| 2 | Longitud de la ruta |
+| n | Ruta (UTF-8) |
+
+## 9. Reglas para restaurar con seguridad
+
+- Rechazar rutas absolutas, con unidad (`C:`), vacías o con `.` o `..` como componente, y caracteres no válidos en Windows (`< > : " | ? *` y de control).
+- Si un registro tiene el CRC mal, ignorarlo y marcar como dañado el archivo al que pertenece. Si su cabecera no es fiable (clase o longitud imposibles), saltar al principio de la parte siguiente. **Un daño afecta como mucho al resto de esa parte.**
+- Un archivo cuya huella no coincida, o al que le falten fragmentos, se guarda con el sufijo `.incompleto` y se avisa.
+
+## 10. Limitaciones del prototipo (v1)
+
+- El único método implementado es Deflate (el que traen Windows y los navegadores). Comprime algo menos que zstd. Las mejoras de esta versión están en no recomprimir lo que ya está comprimido, en guardar una sola vez los fragmentos repetidos y en poder restaurar sin instalar nada.
+- La deduplicación funciona dentro de una misma copia. Compartir fragmentos entre copias sucesivas (un repositorio) quedaría para una versión 2.
+- No hay cifrado todavía (bit reservado).
+- Al restaurar desde el navegador no se conservan las fechas de modificación, porque los navegadores no permiten cambiarlas.

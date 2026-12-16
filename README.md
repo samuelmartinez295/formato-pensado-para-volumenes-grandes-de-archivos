@@ -1,0 +1,84 @@
+# Formato CCB (experimental)
+
+**CCB** (Copia por fragmentos) es un formato de copia de seguridad que:
+
+- **corta los archivos en fragmentos según su contenido** y guarda una sola vez los fragmentos repetidos, aunque estén en archivos distintos, renombrados o desplazados;
+- **comprime según el tipo de archivo**: cada fragmento lleva una cabecera fija de 16 bytes con el tipo (16 bits), y las fotos, el vídeo o los `.zip` se guardan sin recomprimir;
+- **se reparte en partes independientes** (`.001.ccb`, `.002.ccb`…). Si una se daña o se pierde, se recupera todo lo demás;
+- **se restaura con un navegador**, sin instalar nada y sin conexión, con `Restaurar_CCB.html`.
+
+> Estado: **experimental (v1)**. Funciona y tiene pruebas automáticas, pero no tiene otras implementaciones ni años de uso. No lo uses como única copia de datos importantes.
+
+## Comparativa
+
+| Conjunto | CCB | tar.zst -19 | tar.xz -6 | ZIP |
+|---|---:|---:|---:|---:|
+| Carpeta con copias y versiones (110 MB) | **34,9 MB** | 85,5 MB | 85,1 MB | 88,0 MB |
+| Archivos únicos (45 MB) | 33,8 MB | 33,0 MB | **32,7 MB** | 33,8 MB |
+| `C:\Program Files\Git` (445 MB) | 126,0 MB | 91,7 MB | **89,6 MB** | 178,5 MB |
+| .NET Framework 4 (212 MB) | 75,7 MB | 57,6 MB | **52,8 MB** | 75,9 MB |
+
+CCB gana claramente cuando hay archivos repetidos o versiones, aunque estén desplazadas. Sin repeticiones queda al nivel de ZIP y por detrás de zstd y xz. Al extraer muchos archivos pequeños es más lento que `tar`.
+
+Detalle: [docs/COMPARATIVA.md](docs/COMPARATIVA.md) (características frente a tar+zstd, xz, ZIP, 7z, WIM, restic, Borg, Kopia y ZPAQ) y [pruebas/RESULTADOS.md](pruebas/RESULTADOS.md) (medidas).
+
+## Contenido
+
+| Ruta | Qué es |
+|---|---|
+| [docs/ESPECIFICACION.md](docs/ESPECIFICACION.md) | Especificación completa del formato v1 |
+| [docs/COMPARATIVA.md](docs/COMPARATIVA.md) | Comparativa con otros formatos y mejoras previstas |
+| [src/Ccb.cs](src/Ccb.cs) | `ccb.exe`: crear, extraer, verificar y listar (C# 5, .NET Framework 4.5+) |
+| [web/Restaurar_CCB.html](web/Restaurar_CCB.html) | Restaurador para el navegador, en un solo archivo y sin conexión |
+| [Compilar.ps1](Compilar.ps1) | Compila `dist\ccb.exe` con el compilador que trae Windows |
+| [pruebas/Probar.ps1](pruebas/Probar.ps1) | Pruebas automáticas (ida y vuelta, daños, rutas peligrosas…) |
+| [pruebas/Comparar.ps1](pruebas/Comparar.ps1) | Mide CCB frente a los formatos de `tar.exe` |
+
+## Compilar y probar
+
+Solo hace falta Windows 10 u 11. No se descarga nada.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\Compilar.ps1
+powershell -ExecutionPolicy Bypass -File .\pruebas\Probar.ps1
+powershell -ExecutionPolicy Bypass -File .\pruebas\Comparar.ps1
+```
+
+## Uso
+
+```powershell
+# Crear una copia de dos carpetas, en partes de 4000 MB
+dist\ccb.exe crear D:\Copias\Trabajo --parte 4000 --excluir *.tmp -C C:\Users\Yo Documentos -C C:\Users\Yo Imágenes
+
+# Ver el contenido, comprobarla y restaurarla (vale cualquier parte o el índice .ccbx)
+dist\ccb.exe listar D:\Copias\Trabajo.ccbx
+dist\ccb.exe verificar D:\Copias\Trabajo.ccbx
+dist\ccb.exe extraer D:\Copias\Trabajo.ccbx D:\Restaurado --no-sobrescribir
+
+# Restaurar solo algunos archivos
+dist\ccb.exe extraer D:\Copias\Trabajo.ccbx D:\Restaurado --solo "Documentos/*.xlsx"
+```
+
+Opciones de `crear`: `--nivel rapido|normal|maximo`, `--parte MB` (mínimo 8), `--hilos N`, `--desde "aaaa-MM-dd HH:mm:ss"` (solo archivos modificados después, para copias incrementales) y `--excluir patrón`, que se puede repetir.
+
+La salida es una línea por evento (`A` archivo guardado, `D` carpeta, `X` restaurado, `PARTE`, `AVISO`, `ERROR` y `RESUMEN`), pensada para que otro programa pueda leerla. Código de salida: 0 correcto, 2 terminado con avisos, 1 error.
+
+### Restaurar desde el navegador
+
+1. Abre `Restaurar_CCB.html` en Edge o Chrome. Funciona desde el disco, sin servidor.
+2. Arrastra las partes `.ccb` y el índice `.ccbx`. El orden y los nombres dan igual: cada parte lleva su número dentro.
+3. Elige los archivos y pulsa **Restaurar en una carpeta…**.
+
+La página tiene bloqueada cualquier conexión de red (política de seguridad `default-src 'none'`), así que los archivos no salen del equipo. Firefox y Safari no pueden escribir en una carpeta: en ellos los archivos se descargan uno a uno. Desde el navegador no se conservan las fechas de modificación.
+
+## Limitaciones de la v1
+
+- Solo comprime con Deflate. Con archivos únicos, zstd y xz ocupan menos.
+- Los repetidos se buscan dentro de cada copia, no entre copias distintas.
+- No cifra.
+- Extraer muchos archivos pequeños es 3–4 veces más lento que con `tar`.
+- `ccb.exe` es solo para Windows. El restaurador del navegador funciona en cualquier sistema.
+
+## Licencia
+
+[MIT](LICENSE)

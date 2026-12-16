@@ -1,0 +1,532 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:">
+<title>Restaurar copia CCB</title>
+<!-- Restaurador del formato CCB v1 (docs/ESPECIFICACION.md). Funciona sin conexión: no hace ninguna petición de red. -->
+<style>
+  :root {
+    --bg: #F4F6FA; --surf: #FFFFFF; --sub: #F0F3F8; --side: #0E1A33; --border: #E2E7EF; --bstrong: #C8D0DF;
+    --tx: #0F172A; --tx2: #5B6577; --txside: #A9B4C8; --brand: #2F5BEA; --brand-h: #2449C7; --bsoft: #E8EEFF;
+    --ok: #15A36A; --oksoft: #E3F6EE; --warn: #C27C0E; --warnsoft: #FFF3DF; --err: #D93644; --errsoft: #FDE8EA;
+    --r-sm: 6px; --r-md: 10px; --r-lg: 14px;
+    font-family: Geist, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--tx); font-size: 14px; line-height: 20px; }
+  header { background: var(--side); color: #fff; padding: 14px 32px; display: flex; align-items: center; gap: 12px; }
+  .logo { width: 34px; height: 34px; border-radius: 9px; background: linear-gradient(135deg, #1E40AF, #3B82F6); display: grid; place-items: center; }
+  header h1 { font-size: 16px; line-height: 20px; margin: 0; font-weight: 600; }
+  header p { margin: 0; color: var(--txside); font-size: 12px; }
+  .privado { margin-left: auto; display: flex; align-items: center; gap: 8px; color: var(--txside); font-size: 12px; }
+  main { max-width: 1120px; margin: 0 auto; padding: 28px 32px 60px; display: grid; gap: 20px; }
+  .tarjeta { background: var(--surf); border: 1px solid var(--border); border-radius: var(--r-lg); padding: 20px; }
+  h2 { font-size: 16px; line-height: 24px; margin: 0 0 12px; font-weight: 600; display: flex; align-items: center; gap: 10px; }
+  .num { width: 24px; height: 24px; border-radius: 99px; background: var(--bsoft); color: var(--brand); font-size: 12px; display: grid; place-items: center; }
+  .zona { border: 1.5px dashed var(--bstrong); border-radius: var(--r-md); padding: 28px; text-align: center; background: var(--sub); transition: .15s; }
+  .zona.encima { border-color: var(--brand); background: var(--bsoft); }
+  .zona strong { display: block; font-size: 15px; margin-bottom: 4px; }
+  .peq { color: var(--tx2); font-size: 12px; line-height: 16px; }
+  button { font: inherit; font-weight: 500; border-radius: var(--r-md); padding: 8px 16px; border: 1px solid var(--border); background: var(--surf); color: var(--tx); cursor: pointer; }
+  button:hover { background: var(--sub); }
+  button.prim { background: var(--brand); border-color: var(--brand); color: #fff; }
+  button.prim:hover { background: var(--brand-h); }
+  button.fant { border-color: transparent; color: var(--brand); background: transparent; }
+  button.peligro { background: var(--errsoft); border-color: var(--errsoft); color: var(--err); }
+  button:disabled { opacity: .5; cursor: default; }
+  .fila { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .metricas { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 14px; }
+  .met { background: var(--sub); border-radius: var(--r-md); padding: 12px 14px; }
+  .met b { display: block; font-size: 18px; line-height: 26px; font-weight: 600; }
+  .etq { font-size: 11px; letter-spacing: .04em; text-transform: uppercase; color: var(--tx2); font-weight: 500; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+  .chip, .ins { font-size: 12px; line-height: 16px; padding: 3px 10px; border-radius: 99px; background: var(--sub); color: var(--tx2); font-weight: 500; white-space: nowrap; }
+  .ins.ok { background: var(--oksoft); color: var(--ok); } .ins.av { background: var(--warnsoft); color: var(--warn); }
+  .ins.err { background: var(--errsoft); color: var(--err); } .ins.info { background: var(--bsoft); color: var(--brand); }
+  input[type=search] { font: inherit; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--r-md); min-width: 280px; }
+  .tabla { border: 1px solid var(--border); border-radius: var(--r-md); overflow: auto; max-height: 460px; margin-top: 12px; }
+  table { border-collapse: collapse; width: 100%; }
+  th { position: sticky; top: 0; background: var(--sub); text-align: left; font-size: 11px; letter-spacing: .04em; text-transform: uppercase; color: var(--tx2); font-weight: 500; padding: 8px 12px; }
+  td { padding: 8px 12px; border-top: 1px solid var(--border); white-space: nowrap; }
+  td.ruta { white-space: normal; word-break: break-all; font-family: "Geist Mono", Consolas, monospace; font-size: 12px; }
+  td.n { text-align: right; font-variant-numeric: tabular-nums; }
+  .barra { height: 10px; border-radius: 99px; background: var(--sub); overflow: hidden; margin: 12px 0 8px; }
+  .barra i { display: block; height: 100%; width: 0; background: var(--brand); transition: width .2s; }
+  .registro { background: var(--side); color: var(--txside); border-radius: var(--r-md); padding: 12px 14px; font-family: "Geist Mono", Consolas, monospace; font-size: 12px; line-height: 18px; max-height: 220px; overflow: auto; margin-top: 12px; white-space: pre-wrap; }
+  .registro .ok { color: #5DD69A; } .registro .av { color: #FAC04D; } .registro .err { color: #FF8A94; }
+  .aviso { background: var(--warnsoft); border-radius: var(--r-md); padding: 12px 16px; margin-top: 12px; }
+  .oculto { display: none !important; }
+  label.op { display: flex; gap: 8px; align-items: center; }
+</style>
+</head>
+<body>
+<header>
+  <div class="logo"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg></div>
+  <div><h1>Restaurar copia CCB</h1><p>Formato CCB experimental</p></div>
+  <div class="privado"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>Funciona sin conexión: tus archivos no salen de este equipo</div>
+</header>
+<main>
+  <section class="tarjeta">
+    <h2><span class="num">1</span>Elige los archivos de la copia</h2>
+    <div class="zona" id="zona">
+      <strong>Arrastra aquí las partes (.ccb) y el índice (.ccbx)</strong>
+      <div class="peq">Da igual el orden o si se han renombrado: cada parte lleva su número dentro.</div>
+      <div style="margin-top:14px"><button class="prim" id="btnElegir">Elegir archivos…</button></div>
+      <input type="file" id="entrada" multiple accept=".ccb,.ccbx" class="oculto">
+    </div>
+    <div id="incompatible" class="aviso oculto"></div>
+  </section>
+
+  <section class="tarjeta oculto" id="secContenido">
+    <h2><span class="num">2</span>Contenido <span id="origenLista" class="ins"></span></h2>
+    <div class="metricas">
+      <div class="met"><span class="etq">Archivos</span><b id="mArchivos">–</b></div>
+      <div class="met"><span class="etq">Tamaño original</span><b id="mTamano">–</b></div>
+      <div class="met"><span class="etq">Partes</span><b id="mPartes">–</b></div>
+      <div class="met"><span class="etq">Seleccionado</span><b id="mSel">–</b></div>
+    </div>
+    <div class="chips" id="chipsPartes"></div>
+    <div id="avisoPartes" class="aviso oculto"></div>
+    <div class="fila" style="margin-top:14px">
+      <input type="search" id="buscar" placeholder="Buscar por nombre o carpeta…">
+      <button class="fant" id="btnTodo">Seleccionar todo lo visible</button>
+      <button class="fant" id="btnNada">Quitar selección</button>
+      <span class="peq" id="nota"></span>
+    </div>
+    <div class="tabla"><table><thead><tr><th style="width:34px"></th><th>Ruta</th><th>Tipo</th><th style="text-align:right">Tamaño</th><th>Modificado</th><th>Estado</th></tr></thead><tbody id="filas"></tbody></table></div>
+  </section>
+
+  <section class="tarjeta oculto" id="secRestaurar">
+    <h2><span class="num">3</span>Restaurar</h2>
+    <div class="fila">
+      <button class="prim" id="btnCarpeta">Restaurar en una carpeta…</button>
+      <button id="btnDescargar">Descargar seleccionados</button>
+      <button id="btnVerificar">Verificar sin restaurar</button>
+      <button class="peligro oculto" id="btnCancelar">Cancelar</button>
+      <label class="op"><input type="checkbox" id="chkNoSobre" checked> No sobrescribir archivos que ya existan</label>
+    </div>
+    <div class="peq" id="notaRestaurar" style="margin-top:8px">Las fechas de modificación no se conservan al restaurar desde el navegador. Para conservarlas, restaura desde la aplicación.</div>
+    <div class="barra"><i id="barra"></i></div>
+    <div class="fila peq"><span id="estado">Listo.</span></div>
+    <div class="registro" id="registro"></div>
+  </section>
+</main>
+<script>
+'use strict';
+// ------------------------------------------------------------------ núcleo del formato
+const CCB = (() => {
+  const C = { ARCHIVO: 1, DATOS: 2, REFERENCIA: 3, FIN_ARCHIVO: 4, CARPETA: 5, FIN_COPIA: 255 };
+  const CAB_PARTE = 32, CAB_REG = 16, MAX_CONTENIDO = 4 * 1024 * 1024 + 64;
+  const TABLA = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) { let c = i; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; TABLA[i] = c >>> 0; }
+  const crc = (c, b) => { c = ~c >>> 0; for (let i = 0; i < b.length; i++) c = TABLA[(c ^ b[i]) & 0xFF] ^ (c >>> 8); return ~c >>> 0; };
+  const CATS = ['Otro', 'Texto', 'Documento', 'Documento Office/ODF', 'PDF', 'Imagen sin comprimir', 'Imagen comprimida',
+    'Audio sin comprimir', 'Audio comprimido', 'Vídeo', 'Archivo comprimido', 'Programa', 'Base de datos o correo', 'Imagen de disco'];
+  const nombreTipo = t => CATS[t >> 8] || 'Otro';
+  const dec = new TextDecoder('utf-8');
+  const u16 = (b, o) => b[o] | (b[o + 1] << 8);
+  const u32 = (b, o) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
+  const u64 = (b, o) => u32(b, o) + u32(b, o + 4) * 4294967296;
+  const i64 = (b, o) => u32(b, o) + (b[o + 4] | (b[o + 5] << 8) | (b[o + 6] << 16) | (b[o + 7] << 24)) * 4294967296;
+  const hex = b => Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
+  const subtle = globalThis.crypto && crypto.subtle;
+  const leer = async (f, o, n) => new Uint8Array(await f.slice(o, o + n).arrayBuffer());
+  const inflar = async b => new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+
+  function compatible() {
+    const faltan = [];
+    if (typeof DecompressionStream === 'undefined') faltan.push('descompresión (DecompressionStream)');
+    if (!subtle) faltan.push('huellas SHA-256 (crypto.subtle)');
+    return faltan;
+  }
+
+  // Clasifica los archivos elegidos por su cabecera, no por su nombre
+  async function abrir(files) {
+    const copias = new Map(), ignorados = [];
+    for (const f of files) {
+      if (f.size < 32) { ignorados.push(f.name); continue; }
+      const h = await leer(f, 0, 40);
+      const firma = String.fromCharCode(h[0], h[1], h[2], h[3]);
+      if ((firma !== 'CCB1' && firma !== 'CCBX') || u16(h, 4) !== 1) { ignorados.push(f.name); continue; }
+      const id = hex(h.subarray(8, 24));
+      let c = copias.get(id);
+      if (!c) { c = { id, partes: new Map(), total: 0, indice: null, nombre: '' }; copias.set(id, c); }
+      if (firma === 'CCB1') { c.partes.set(u32(h, 24), f); c.total = Math.max(c.total, u32(h, 28)); c.nombre = c.nombre || f.name.replace(/\.\d{3,}\.ccb$/i, ''); }
+      else { c.indice = f; c.total = Math.max(c.total, u32(h, 24)); c.nombre = c.nombre || f.name.replace(/\.ccbx$/i, ''); }
+    }
+    for (const c of copias.values()) {
+      if (!c.total) c.total = Math.max(0, ...c.partes.keys());
+      c.faltan = [];
+      for (let i = 1; i <= c.total; i++) if (!c.partes.has(i)) c.faltan.push(i);
+    }
+    return { copias: [...copias.values()].sort((a, b) => b.partes.size - a.partes.size), ignorados };
+  }
+
+  async function leerRegistro(c, parte, pos) {
+    const f = c.partes.get(parte);
+    if (!f || pos + CAB_REG > f.size) return null;
+    const h = await leer(f, pos, CAB_REG), len = u32(h, 8);
+    if (len > MAX_CONTENIDO || pos + CAB_REG + len > f.size) return null;
+    const d = await leer(f, pos + CAB_REG, len);
+    return { clase: u16(h, 0), tipo: u16(h, 2), metodo: h[4], datos: d, ok: crc(crc(0, h.subarray(0, 12)), d) === u32(h, 12), parte, pos, sig: pos + CAB_REG + len };
+  }
+
+  function entrada(clase, tipo, d, parte, pos) {
+    if (clase === C.ARCHIVO) return { clase, tipo, parte, pos, tam: u64(d, 4), mtime: i64(d, 12), ruta: dec.decode(d.subarray(26, 26 + u16(d, 24))) };
+    return { clase, tipo, parte, pos, tam: 0, mtime: i64(d, 0), ruta: dec.decode(d.subarray(14, 14 + u16(d, 12))) };
+  }
+
+  async function leerIndice(c) {
+    const a = new Uint8Array(await c.indice.arrayBuffer());
+    if (a.length < 40 || hex(a.subarray(8, 24)) !== c.id) throw new Error('índice no válido');
+    const n = u32(a, 28), lc = u32(a, 32);
+    if (40 + lc > a.length || crc(0, a.subarray(40, 40 + lc)) !== u32(a, 36)) throw new Error('índice dañado');
+    const b = await inflar(a.subarray(40, 40 + lc));
+    const l = [];
+    for (let i = 0, o = 0; i < n; i++) {
+      const lr = u16(b, o + 31);
+      l.push({ clase: b[o], tipo: u16(b, o + 1), parte: u32(b, o + 3), pos: u64(b, o + 7), tam: u64(b, o + 15), mtime: i64(b, o + 23), ruta: dec.decode(b.subarray(o + 33, o + 33 + lr)) });
+      o += 33 + lr;
+    }
+    return l;
+  }
+
+  // Sin índice: recorre las cabeceras de los registros y solo lee el contenido de ARCHIVO y CARPETA
+  async function escanear(c, alAvanzar) {
+    const l = [];
+    for (let p = 1; p <= c.total; p++) {
+      const f = c.partes.get(p);
+      if (!f) continue;
+      let pos = CAB_PARTE;
+      while (pos + CAB_REG <= f.size) {
+        const h = await leer(f, pos, CAB_REG), clase = u16(h, 0), len = u32(h, 8);
+        if (len > MAX_CONTENIDO || pos + CAB_REG + len > f.size) break;
+        if (clase === C.ARCHIVO || clase === C.CARPETA) {
+          const d = await leer(f, pos + CAB_REG, len);
+          if (crc(crc(0, h.subarray(0, 12)), d) === u32(h, 12)) l.push(entrada(clase, u16(h, 2), d, p, pos));
+        }
+        pos += CAB_REG + len;
+        if (alAvanzar) alAvanzar(p, pos, f.size);
+      }
+    }
+    return l;
+  }
+
+  async function listar(c, alAvanzar) {
+    if (c.indice) {
+      try { return { entradas: await leerIndice(c), desdeIndice: true }; }
+      catch (e) { if (alAvanzar) alAvanzar(0, 0, 0, 'El índice no se pudo leer (' + e.message + '); se leen las partes.'); }
+    }
+    return { entradas: await escanear(c, alAvanzar), desdeIndice: false };
+  }
+
+  // Totales del registro FIN_COPIA (últimos 48 bytes de la última parte)
+  async function totales(c) {
+    const f = c.partes.get(c.total);
+    if (!f || f.size < CAB_PARTE + 48) return null;
+    const r = await leerRegistro(c, c.total, f.size - 48);
+    if (!r || !r.ok || r.clase !== C.FIN_COPIA) return null;
+    return { archivos: u32(r.datos, 0), carpetas: u32(r.datos, 4), original: u64(r.datos, 8), ocupado: u64(r.datos, 16), duplicado: u64(r.datos, 24) };
+  }
+
+  const INVALIDO = /[<>:"|?*\\\x00-\x1f]/;
+  function rutaSegura(r) {
+    if (!r || r.startsWith('/')) return null;
+    const p = r.split('/');
+    for (const s of p) if (!s || s === '.' || s === '..' || INVALIDO.test(s)) return null;
+    return p;
+  }
+
+  async function restaurarArchivo(c, e, destino, op) {
+    const partes = rutaSegura(e.ruta);
+    if (!partes) return { estado: 'invalido', motivo: 'ruta no válida' };
+    let r = await leerRegistro(c, e.parte, e.pos);
+    if (!r) return { estado: 'perdido', motivo: c.partes.has(e.parte) ? 'inicio ilegible' : 'falta la parte ' + e.parte };
+    if (!r.ok || r.clase !== C.ARCHIVO) return { estado: 'danado', motivo: 'inicio dañado' };
+    const id = u32(r.datos, 0);
+    let w = null;
+    if (destino) { w = await destino.crear(partes, op.noSobrescribir); if (!w) return { estado: 'omitido', motivo: 'ya existe' }; }
+    const huellas = [];
+    let escrito = 0, danado = null, esperada = null, p = r.parte, pos = r.sig;
+    try {
+      while (!esperada && !danado) {
+        if (op.cancelado && op.cancelado()) { danado = 'cancelado'; break; }
+        const f = c.partes.get(p);
+        if (!f) { danado = 'falta la parte ' + p; break; }
+        if (pos >= f.size) { p++; pos = CAB_PARTE; continue; }
+        r = await leerRegistro(c, p, pos);
+        if (!r) { danado = 'parte ' + p + ' dañada'; break; }
+        if (!r.ok) { danado = 'fragmento dañado (parte ' + p + ')'; break; }
+        pos = r.sig;
+        if (r.clase === C.DATOS || r.clase === C.REFERENCIA) {
+          const d = r.datos;
+          if (u32(d, 0) !== id) { danado = 'faltan fragmentos'; break; }
+          const desp = u64(d, 4), tam = u32(d, 12);
+          let org = r;
+          if (r.clase === C.REFERENCIA) {
+            org = await leerRegistro(c, u32(d, 16), u64(d, 20));
+            if (!org || !org.ok || org.clase !== C.DATOS) { danado = 'no se encuentra un fragmento repetido'; break; }
+          }
+          const raw = org.metodo === 0 ? org.datos.subarray(16) : org.metodo === 1 ? await inflar(org.datos.subarray(16)) : null;
+          if (!raw) { danado = 'método de compresión ' + org.metodo + ' no compatible'; break; }
+          if (raw.length !== tam || desp !== escrito) { danado = 'fragmento incorrecto'; break; }
+          huellas.push(new Uint8Array(await subtle.digest('SHA-256', raw)));
+          if (w) await w.escribir(raw, desp);
+          escrito += raw.length;
+          if (op.alAvanzar) op.alAvanzar(raw.length);
+        } else if (r.clase === C.FIN_ARCHIVO) {
+          if (u32(r.datos, 0) !== id) { danado = 'faltan fragmentos'; break; }
+          esperada = hex(r.datos.subarray(4, 36));
+        } else if (r.clase === C.ARCHIVO || r.clase === C.FIN_COPIA) { danado = 'falta el final del archivo'; break; }
+      }
+      let ok = !danado;
+      if (ok) {
+        const todo = new Uint8Array(huellas.length * 32);
+        huellas.forEach((h, i) => todo.set(h, i * 32));
+        ok = hex(new Uint8Array(await subtle.digest('SHA-256', todo))) === esperada;
+        if (!ok) danado = 'la huella no coincide';
+      }
+      if (w) await w.cerrar(ok);
+      return ok ? { estado: 'ok', bytes: escrito } : { estado: 'danado', motivo: danado };
+    } catch (err) {
+      if (w) try { await w.cerrar(false); } catch (e2) { }
+      return { estado: 'danado', motivo: err.message };
+    }
+  }
+
+  // Restaura (o verifica, si destino es null) las entradas indicadas, saltando directamente a cada archivo
+  async function restaurar(c, entradas, destino, op = {}) {
+    const res = { ok: 0, bytes: 0, danados: 0, perdidos: 0, omitidos: 0, invalidos: 0, carpetas: 0 };
+    for (const e of entradas) {
+      if (op.cancelado && op.cancelado()) break;
+      if (e.clase === C.CARPETA) {
+        const p = rutaSegura(e.ruta);
+        if (!p) { res.invalidos++; if (op.alArchivo) op.alArchivo(e, { estado: 'invalido', motivo: 'ruta no válida' }); continue; }
+        if (destino) await destino.carpeta(p);
+        res.carpetas++; continue;
+      }
+      let r;
+      try { r = await restaurarArchivo(c, e, destino, op); } catch (err) { r = { estado: 'danado', motivo: err.message }; }
+      if (r.estado === 'ok') { res.ok++; res.bytes += r.bytes; }
+      else if (r.estado === 'omitido') res.omitidos++;
+      else if (r.estado === 'invalido') res.invalidos++;
+      else if (r.estado === 'perdido') res.perdidos++;
+      else res.danados++;
+      if (op.alArchivo) op.alArchivo(e, r);
+    }
+    return res;
+  }
+
+  // ---------------------------------------------------------------- destinos
+  function destinoCarpeta(raiz) {
+    const sub = async parts => { let d = raiz; for (const s of parts) d = await d.getDirectoryHandle(s, { create: true }); return d; };
+    return {
+      carpeta: sub,
+      async crear(parts, noSobrescribir) {
+        const d = await sub(parts.slice(0, -1)), nombre = parts[parts.length - 1];
+        if (noSobrescribir) { try { await d.getFileHandle(nombre); return null; } catch (e) { } }
+        const fh = await d.getFileHandle(nombre, { create: true }), ws = await fh.createWritable();
+        return {
+          escribir: (b, pos) => ws.write({ type: 'write', position: pos, data: b }),
+          async cerrar(ok) {
+            await ws.close();
+            if (!ok) { try { await fh.move(nombre + '.incompleto'); } catch (e) { } }
+          }
+        };
+      }
+    };
+  }
+  function destinoDescarga() {
+    return {
+      async carpeta() { },
+      async crear(parts) {
+        const trozos = [];
+        return {
+          async escribir(b) { trozos.push(b.slice()); },
+          async cerrar(ok) {
+            const url = URL.createObjectURL(new Blob(trozos)), a = document.createElement('a');
+            a.href = url; a.download = parts.join('_') + (ok ? '' : '.incompleto'); a.click();
+            setTimeout(() => URL.revokeObjectURL(url), 60000);
+          }
+        };
+      }
+    };
+  }
+  function destinoMemoria() {
+    const archivos = new Map();
+    return {
+      archivos,
+      async carpeta(parts) { archivos.set(parts.join('/') + '/', { ok: true }); },
+      async crear(parts) {
+        const trozos = [];
+        return { async escribir(b) { trozos.push(b.slice()); }, async cerrar(ok) { archivos.set(parts.join('/'), { ok, blob: new Blob(trozos) }); } };
+      }
+    };
+  }
+
+  return { C, compatible, abrir, listar, totales, restaurar, rutaSegura, nombreTipo, destinoCarpeta, destinoDescarga, destinoMemoria, hex };
+})();
+
+// ------------------------------------------------------------------ interfaz
+(() => {
+  const $ = id => document.getElementById(id);
+  const fmt = n => { const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0; while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; } return (i ? n.toFixed(1).replace('.', ',') : n) + ' ' + u[i]; };
+  const fecha = ms => new Date(ms).toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' });
+  const esc = s => s.replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+  const ETIQUETAS = { ok: ['ok', 'Correcto'], danado: ['err', 'Dañado'], perdido: ['err', 'Perdido'], omitido: ['', 'Omitido'], invalido: ['err', 'Ruta no válida'] };
+  const MAX_FILAS = 1500;
+  let copia = null, entradas = [], estados = new Map(), sel = new Set(), trabajando = false, cancelar = false;
+
+  function log(texto, clase) {
+    const l = document.createElement('div'); if (clase) l.className = clase;
+    l.textContent = new Date().toLocaleTimeString('es-ES') + '  ' + texto;
+    $('registro').appendChild(l); $('registro').scrollTop = 1e9;
+  }
+
+  const faltan = CCB.compatible();
+  if (faltan.length) {
+    $('incompatible').textContent = 'Este navegador no permite restaurar: le falta ' + faltan.join(' y ') + '. Usa una versión reciente de Edge, Chrome, Firefox o Safari.';
+    $('incompatible').classList.remove('oculto');
+  }
+  if (!('showDirectoryPicker' in window)) {
+    $('btnCarpeta').classList.add('oculto');
+    $('notaRestaurar').textContent = 'Este navegador no puede escribir en una carpeta: los archivos se descargarán uno a uno (sin su estructura de carpetas). Edge o Chrome sí pueden restaurar en una carpeta.';
+  }
+
+  async function cargar(files) {
+    if (trabajando || !files.length) return;
+    const { copias, ignorados } = await CCB.abrir([...files]);
+    if (ignorados.length) log('Se ignoran (no son de una copia CCB): ' + ignorados.join(', '), 'av');
+    if (!copias.length) { log('No se ha encontrado ninguna parte de copia CCB.', 'err'); return; }
+    if (copias.length > 1) log('Hay archivos de ' + copias.length + ' copias distintas; se usa “' + copias[0].nombre + '”.', 'av');
+    copia = copias[0];
+    $('secContenido').classList.remove('oculto'); $('secRestaurar').classList.remove('oculto');
+    $('filas').innerHTML = ''; $('estado').textContent = 'Leyendo el contenido…';
+    const r = await CCB.listar(copia, (p, pos, tam, msg) => {
+      if (msg) log(msg, 'av'); else $('estado').textContent = 'Leyendo la parte ' + p + ' (' + Math.round(100 * pos / tam) + ' %)…';
+    });
+    entradas = r.entradas; estados = new Map(); sel = new Set();
+    entradas.forEach((e, i) => { e.i = i; if (e.clase === CCB.C.ARCHIVO) sel.add(i); if (e.clase === CCB.C.ARCHIVO && !copia.partes.has(e.parte)) estados.set(i, { estado: 'perdido', motivo: 'falta la parte ' + e.parte }); });
+    $('origenLista').textContent = r.desdeIndice ? 'desde el índice' : 'leído de las partes';
+    $('origenLista').className = 'ins ' + (r.desdeIndice ? 'info' : '');
+    const arch = entradas.filter(e => e.clase === CCB.C.ARCHIVO);
+    $('mArchivos').textContent = arch.length.toLocaleString('es-ES');
+    $('mTamano').textContent = fmt(arch.reduce((s, e) => s + e.tam, 0));
+    $('mPartes').textContent = copia.partes.size + ' de ' + copia.total;
+    $('chipsPartes').innerHTML = Array.from({ length: copia.total }, (_, i) => {
+      const f = copia.partes.get(i + 1);
+      return f ? '<span class="ins ok" title="' + esc(f.name) + '">Parte ' + (i + 1) + ' · ' + fmt(f.size) + '</span>' : '<span class="ins err">Falta la parte ' + (i + 1) + '</span>';
+    }).join('');
+    const avisos = [];
+    if (copia.faltan.length) avisos.push(copia.faltan.length === 1 ? 'Falta 1 parte. Los archivos que estaban en ella no se podrán recuperar, pero el resto sí.' : 'Faltan ' + copia.faltan.length + ' partes. Los archivos que estaban en ellas no se podrán recuperar, pero el resto sí.');
+    if (!r.desdeIndice) {
+      const t = await CCB.totales(copia);
+      if (t && t.archivos > arch.length) avisos.push('La copia tenía ' + t.archivos + ' archivos y solo aparecen ' + arch.length + '. Añade el índice (.ccbx) para ver los nombres de los que faltan.');
+      if (!copia.indice) avisos.push('Sin el índice (.ccbx) la lista se lee de las partes; es más lento, pero funciona igual.');
+    }
+    $('avisoPartes').textContent = avisos.join(' ');
+    $('avisoPartes').classList.toggle('oculto', !avisos.length);
+    log('Copia “' + copia.nombre + '”: ' + arch.length + ' archivos en ' + copia.partes.size + '/' + copia.total + ' partes.', copia.faltan.length ? 'av' : 'ok');
+    $('estado').textContent = 'Listo.';
+    pintar();
+  }
+
+  function visibles() {
+    const q = $('buscar').value.trim().toLowerCase();
+    const l = [];
+    entradas.forEach((e, i) => { if (!q || e.ruta.toLowerCase().includes(q)) l.push(i); });
+    return l;
+  }
+
+  function pintar() {
+    const v = visibles(), html = [];
+    for (const i of v.slice(0, MAX_FILAS)) {
+      const e = entradas[i], s = estados.get(i), carpeta = e.clase === CCB.C.CARPETA;
+      const et = s ? ETIQUETAS[s.estado] : null;
+      html.push('<tr><td>' + (carpeta ? '' : '<input type="checkbox" data-i="' + i + '"' + (sel.has(i) ? ' checked' : '') + '>') + '</td>' +
+        '<td class="ruta">' + esc(e.ruta) + (carpeta ? '/' : '') + '</td><td>' + (carpeta ? 'Carpeta' : CCB.nombreTipo(e.tipo)) + '</td>' +
+        '<td class="n">' + (carpeta ? '' : fmt(e.tam)) + '</td><td>' + fecha(e.mtime) + '</td>' +
+        '<td>' + (et ? '<span class="ins ' + et[0] + '" title="' + esc(s.motivo || '') + '">' + et[1] + '</span>' : '') + '</td></tr>');
+    }
+    $('filas').innerHTML = html.join('');
+    $('nota').textContent = v.length > MAX_FILAS ? 'Se muestran ' + MAX_FILAS + ' de ' + v.length + ' elementos; usa la búsqueda.' : v.length + ' elementos';
+    let n = 0, b = 0; for (const i of sel) { n++; b += entradas[i].tam; }
+    $('mSel').textContent = n + ' · ' + fmt(b);
+  }
+
+  // Carpetas necesarias para lo seleccionado (incluye las vacías que estén dentro)
+  function aProcesar() {
+    const arch = [...sel].sort((a, b) => a - b).map(i => entradas[i]);
+    const todo = sel.size === entradas.filter(e => e.clase === CCB.C.ARCHIVO).length;
+    const carpetas = entradas.filter(e => e.clase === CCB.C.CARPETA && (todo || arch.some(a => a.ruta.startsWith(e.ruta + '/'))));
+    return carpetas.concat(arch);
+  }
+
+  async function ejecutar(destino, verbo) {
+    if (trabajando) return;
+    const lista = aProcesar();
+    if (!lista.some(e => e.clase === CCB.C.ARCHIVO)) { log('No hay archivos seleccionados.', 'av'); return; }
+    trabajando = true; cancelar = false;
+    for (const b of ['btnCarpeta', 'btnDescargar', 'btnVerificar', 'btnElegir']) $(b).disabled = true;
+    $('btnCancelar').classList.remove('oculto');
+    const total = lista.reduce((s, e) => s + e.tam, 0) || 1;
+    let hecho = 0, ultimo = 0;
+    const inicio = performance.now();
+    log(verbo + ' ' + lista.filter(e => e.clase === CCB.C.ARCHIVO).length + ' archivos (' + fmt(total) + ')…');
+    const res = await CCB.restaurar(copia, lista, destino, {
+      noSobrescribir: $('chkNoSobre').checked,
+      cancelado: () => cancelar,
+      alAvanzar: n => {
+        hecho += n;
+        const t = performance.now();
+        if (t - ultimo > 150) { ultimo = t; $('barra').style.width = (100 * hecho / total).toFixed(1) + '%'; $('estado').textContent = fmt(hecho) + ' de ' + fmt(total) + ' · ' + fmt(hecho / ((t - inicio) / 1000)) + '/s'; }
+      },
+      alArchivo: (e, r) => {
+        estados.set(e.i, r);
+        if (r.estado === 'ok') { if (destino) log('✓ ' + e.ruta, 'ok'); }
+        else log((r.estado === 'omitido' ? '· ' : '✗ ') + e.ruta + ': ' + r.motivo, r.estado === 'omitido' ? '' : 'err');
+      }
+    });
+    $('barra').style.width = '100%';
+    const resumen = (destino ? 'Restaurados ' : 'Correctos ') + res.ok + ' (' + fmt(res.bytes) + ')' + (res.danados ? ' · dañados ' + res.danados : '') +
+      (res.perdidos ? ' · perdidos ' + res.perdidos : '') + (res.omitidos ? ' · omitidos ' + res.omitidos : '') + (res.invalidos ? ' · rutas no válidas ' + res.invalidos : '') + (cancelar ? ' · cancelado' : '');
+    $('estado').textContent = resumen;
+    log(resumen, res.danados || res.perdidos || res.invalidos ? 'err' : 'ok');
+    trabajando = false;
+    for (const b of ['btnCarpeta', 'btnDescargar', 'btnVerificar', 'btnElegir']) $(b).disabled = false;
+    $('btnCancelar').classList.add('oculto');
+    pintar();
+    return res;
+  }
+
+  $('btnElegir').onclick = () => $('entrada').click();
+  $('entrada').onchange = e => cargar(e.target.files);
+  const zona = $('zona');
+  zona.ondragover = e => { e.preventDefault(); zona.classList.add('encima'); };
+  zona.ondragleave = () => zona.classList.remove('encima');
+  zona.ondrop = e => { e.preventDefault(); zona.classList.remove('encima'); cargar(e.dataTransfer.files); };
+  $('buscar').oninput = pintar;
+  $('filas').onchange = e => { const i = +e.target.dataset.i; if (e.target.checked) sel.add(i); else sel.delete(i); pintar(); };
+  $('btnTodo').onclick = () => { for (const i of visibles()) if (entradas[i].clase === CCB.C.ARCHIVO) sel.add(i); pintar(); };
+  $('btnNada').onclick = () => { sel.clear(); pintar(); };
+  $('btnVerificar').onclick = () => ejecutar(null, 'Verificando');
+  $('btnDescargar').onclick = () => {
+    let b = 0; for (const i of sel) b += entradas[i].tam;
+    if (b > 2 * 1024 ** 3 && !confirm('Vas a descargar ' + fmt(b) + ' archivo a archivo. Es mejor “Restaurar en una carpeta”. ¿Continuar?')) return;
+    ejecutar(CCB.destinoDescarga(), 'Descargando');
+  };
+  $('btnCarpeta').onclick = async () => {
+    let dir;
+    try { dir = await showDirectoryPicker({ mode: 'readwrite', id: 'restaurar-ccb' }); } catch (e) { return; }
+    log('Destino: carpeta “' + dir.name + '”.');
+    ejecutar(CCB.destinoCarpeta(dir), 'Restaurando');
+  };
+  $('btnCancelar').onclick = () => { cancelar = true; };
+  window.CCB = CCB;
+  window.CCB_UI = { cargar, ejecutar, estado: () => ({ copia, entradas, estados, sel }) };
+})();
+</script>
+</body>
+</html>
