@@ -10,6 +10,7 @@ import os
 import platform
 import shutil
 import subprocess
+import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -29,20 +30,27 @@ class Medida:
     error: str = ""
 
 
-def _esperar(p: subprocess.Popen) -> tuple[int, float | None]:
-    """Espera un proceso y devuelve (código, pico de memoria en MB). os.wait4 da el pico por proceso."""
-    if hasattr(os, "wait4"):
-        _, estado, uso = os.wait4(p.pid, 0)
-        p.returncode = os.waitstatus_to_exitcode(estado)
-        kb = uso.ru_maxrss / (1024 if platform.system() == "Darwin" else 1)   # macOS lo da en bytes
-        return p.returncode, kb / 1024
-    return p.wait(), None
+LANZADOR = Path(__file__).resolve().parent / "lanzador.py"
+MIDE_MEMORIA = hasattr(os, "fork") and hasattr(os, "wait4")
+
+
+def _leer_memoria(archivo: Path) -> float | None:
+    """Pico de memoria en MB que escribió lanzador.py (macOS lo da en bytes, Linux en KB)."""
+    try:
+        v = int(archivo.read_text())
+    except (OSError, ValueError):
+        return None
+    finally:
+        archivo.unlink(missing_ok=True)
+    return v / (2**20 if platform.system() == "Darwin" else 1024)
 
 
 def ejecutar(ordenes: list[list[str]], cwd: Path | None = None, stdin_archivo: Path | None = None,
              stdout_archivo: Path | None = None, tiempo_max: float = 1800) -> Medida:
     """Ejecuta una orden o una tubería (o1 | o2 | ...) y mide el tiempo de pared y la memoria."""
+    import tempfile
     procesos: list[subprocess.Popen] = []
+    memorias: list[Path] = []
     entrada = open(stdin_archivo, "rb") if stdin_archivo else subprocess.DEVNULL
     salida = open(stdout_archivo, "wb") if stdout_archivo else subprocess.DEVNULL
     t0 = time.perf_counter()
@@ -50,6 +58,11 @@ def ejecutar(ordenes: list[list[str]], cwd: Path | None = None, stdin_archivo: P
         anterior = entrada
         for i, orden in enumerate(ordenes):
             ultimo = i == len(ordenes) - 1
+            if MIDE_MEMORIA:
+                fd, nombre = tempfile.mkstemp(prefix="ccb-mem-")
+                os.close(fd)
+                memorias.append(Path(nombre))
+                orden = [sys.executable, "-I", "-S", str(LANZADOR), nombre] + list(orden)
             p = subprocess.Popen(orden, cwd=cwd, stdin=anterior,
                                  stdout=salida if ultimo else subprocess.PIPE,
                                  stderr=subprocess.PIPE if ultimo else subprocess.DEVNULL)
@@ -61,16 +74,14 @@ def ejecutar(ordenes: list[list[str]], cwd: Path | None = None, stdin_archivo: P
         if procesos[-1].stderr:
             err = procesos[-1].stderr.read()
             procesos[-1].stderr.close()
-        rcs, mems = [], []
-        for p in procesos:
-            rc, mem = _esperar(p)
-            rcs.append(rc)
-            if mem is not None:
-                mems.append(mem)
+        rcs = [p.wait() for p in procesos]
         dt = time.perf_counter() - t0
+        mems = [m for m in (_leer_memoria(a) for a in memorias) if m is not None]
         rc = next((r for r in rcs if r not in (0,)), 0)
         return Medida(dt, rc, max(mems) if mems else None, err.decode("utf-8", "replace")[-500:])
     finally:
+        for a in memorias:
+            a.unlink(missing_ok=True)
         for p in procesos:
             if p.poll() is None:
                 p.kill()
