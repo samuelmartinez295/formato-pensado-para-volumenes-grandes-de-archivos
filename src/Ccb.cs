@@ -1,7 +1,7 @@
-// ccb.exe - Formato CCB v1 (Copia por fragmentos). Especificación: docs/ESPECIFICACION.md
+// ccb.exe - Formato CCB, versiones 1 y 2 (Copia por fragmentos). Especificación: docs/ESPECIFICACION.md
 // Se compila con Compilar.ps1 (csc.exe de Windows, C# 5, .NET Framework 4.5+).
 //
-//   ccb crear <base> [--nivel rapido|normal|maximo] [--parte MB] [--hilos N] [--desde "aaaa-MM-dd HH:mm:ss"]
+//   ccb crear <base> [--nivel rapido|normal|maximo] [--parte MB (4000; 0 = sin partes)] [--sin-solido] [--hilos N] [--desde "aaaa-MM-dd HH:mm:ss"]
 //                    [--excluir patrón]... -C <carpeta> <elemento> [-C <carpeta> <elemento>]...
 //   ccb extraer <parte o índice> <destino> [--no-sobrescribir] [--solo patrón]
 //   ccb verificar <parte o índice>
@@ -30,7 +30,7 @@ using System.Threading.Tasks;
 
 static class F
 {
-    public const ushort ARCHIVO = 1, DATOS = 2, REFERENCIA = 3, FIN_ARCHIVO = 4, CARPETA = 5, RECETA = 6, FIN_COPIA = 255;
+    public const ushort ARCHIVO = 1, DATOS = 2, REFERENCIA = 3, FIN_ARCHIVO = 4, CARPETA = 5, RECETA = 6, PORCION = 7, FIN_COPIA = 255;
     public const byte GUARDADO = 0, DEFLATE = 1;
     public static readonly byte[] FIRMA_RECETA = { (byte)'R', (byte)'C', (byte)'T', (byte)'1' };
     public const int CAB_PARTE = 32, CAB_REG = 16, PREFIJO_DATOS = 16;
@@ -148,6 +148,8 @@ class Bloque
     public int TamOriginal;
     public string Ruta;            // ARCHIVO / CARPETA: para el índice
     public long Tamano, Mtime;
+    public bool EsPaquete;         // DATOS con varios archivos pequeños juntos (bloque sólido)
+    public int Offset;             // PORCION: dónde empieza el archivo dentro del paquete (-1: ya guardado en otro paquete)
 }
 
 class EntradaIndice
@@ -160,7 +162,13 @@ class EntradaIndice
 // Un fragmento de la receta: dónde está el registro DATOS con sus bytes y qué parte del archivo ocupa
 class Fragmento
 {
-    public int Parte; public long Pos; public int Tam;
+    public int Parte; public long Pos; public int Offset; public int Tam;   // Offset > 0 solo dentro de un paquete
+}
+
+// Dónde se guardó un contenido ya visto (para la deduplicación)
+class Ubicacion
+{
+    public int Parte; public long Pos; public int Offset; public bool EnPaquete;
 }
 
 class Escritor : IDisposable
@@ -171,6 +179,7 @@ class Escritor : IDisposable
     FileStream fs;
     public readonly List<string> Partes = new List<string>();
     public long Ocupado;
+    public bool Version2;          // se han escrito registros PORCION: los lectores de la v1 no sabrían leerlos
 
     public Escritor(string b, long max) { baseRuta = b; maxParte = max; }
 
@@ -212,8 +221,13 @@ class Escritor : IDisposable
     {
         fs.Dispose(); fs = null;
         byte[] t = new byte[4]; F.U32(t, 0, (uint)Partes.Count);
+        byte[] v = new byte[2]; F.U16(v, 0, (ushort)(Version2 ? 2 : 1));
         foreach (string p in Partes)
-            using (FileStream f = new FileStream(p, FileMode.Open, FileAccess.Write)) { f.Position = 28; f.Write(t, 0, 4); }
+            using (FileStream f = new FileStream(p, FileMode.Open, FileAccess.Write))
+            {
+                f.Position = 4; f.Write(v, 0, 2);
+                f.Position = 28; f.Write(t, 0, 4);
+            }
     }
 
     public void Dispose() { if (fs != null) { fs.Dispose(); fs = null; } }
@@ -234,7 +248,17 @@ class Creador
         return g;
     }
 
-    public string Base; public long MaxParte; public int Hilos = Environment.ProcessorCount;
+    public string Base; public long MaxParte = 4000L * 1024 * 1024; public int Hilos = Environment.ProcessorCount;
+    public bool Solido = true;     // juntar los archivos pequeños comprimibles en paquetes
+    // 256 KiB: Deflate solo mira 32 KiB atrás, así que paquetes mayores apenas comprimen más y un daño
+    // se llevaría más archivos (medido: 4 MiB recupera el 61 % tras un daño; 256 KiB, el 98 %)
+    const int MaxPaquete = 256 * 1024;
+
+    // Lote de archivos pequeños pendiente de escribir: sus datos juntos y, por archivo, ARCHIVO + PORCION + FIN_ARCHIVO
+    readonly MemoryStream loteDatos = new MemoryStream();
+    readonly List<Bloque> loteBloques = new List<Bloque>();
+    readonly Dictionary<string, int> loteHuellas = new Dictionary<string, int>();
+    readonly HashSet<string> enPaquetes = new HashSet<string>();
     public CompressionLevel Nivel = CompressionLevel.Optimal;
     public DateTime? Desde;
     public List<Regex> Exclusiones = new List<Regex>();
@@ -258,6 +282,7 @@ class Creador
         try
         {
             foreach (string[] o in Origenes) Recorrer(o[0], o[1]);
+            VaciarLote();
             cola.CompleteAdding();
             hilo.Join();
             if (errorEscritor != null) throw errorEscritor;
@@ -343,6 +368,63 @@ class Creador
         }
     }
 
+    // Archivo pequeño: sus bytes van al lote y se comprimen junto con otros (bloque sólido)
+    void ArchivoPequeno(FileStream fs, FileInfo fi, string ruta, ushort tipo, uint id)
+    {
+        byte[] datos = new byte[fi.Length];
+        int n = 0;
+        try { while (n < datos.Length) { int k = fs.Read(datos, n, datos.Length - n); if (k <= 0) break; n += k; } }
+        catch (IOException ex) { Salida.Aviso(ruta + ": lectura interrumpida, guardado incompleto (" + ex.Message + ")"); }
+        if (n < datos.Length) Array.Resize(ref datos, n);
+        if (loteDatos.Length + datos.Length > MaxPaquete) VaciarLote();
+
+        byte[] r = Encoding.UTF8.GetBytes(ruta);
+        byte[] p = new byte[26 + r.Length];
+        long mt = F.AMs(fi.LastWriteTimeUtc);
+        F.U32(p, 0, id); F.U64(p, 4, (ulong)datos.Length); F.U64(p, 12, (ulong)mt);
+        F.U32(p, 20, (uint)fi.Attributes); F.U16(p, 24, (ushort)r.Length);
+        Buffer.BlockCopy(r, 0, p, 26, r.Length);
+        Bloque ini = new Bloque(); ini.Clase = F.ARCHIVO; ini.Tipo = tipo; ini.Datos = p; ini.Len = p.Length;
+        ini.Ruta = ruta; ini.Tamano = datos.Length; ini.Mtime = mt;
+
+        Bloque por = new Bloque(); por.Clase = F.PORCION; por.Tipo = tipo; por.Id = id; por.TamOriginal = datos.Length;
+        por.Hash = SHA256Hash(datos);
+        string clave = Convert.ToBase64String(por.Hash);
+        int off;
+        if (loteHuellas.TryGetValue(clave, out off)) por.Offset = off;            // repetido dentro del lote
+        else if (enPaquetes.Contains(clave)) por.Offset = -1;                      // repetido de un lote anterior
+        else
+        {
+            por.Offset = (int)loteDatos.Length; loteDatos.Write(datos, 0, datos.Length);
+            loteHuellas[clave] = por.Offset; enPaquetes.Add(clave);
+        }
+
+        byte[] q = new byte[36]; F.U32(q, 0, id);
+        Bloque fin = new Bloque(); fin.Clase = F.FIN_ARCHIVO; fin.Tipo = tipo; fin.Datos = q; fin.Len = q.Length; fin.Id = id;
+        loteBloques.Add(ini); loteBloques.Add(por); loteBloques.Add(fin);
+        original += datos.Length;
+        archivos++;
+        Salida.Linea("A " + ruta);
+    }
+
+    static byte[] SHA256Hash(byte[] b) { using (SHA256 s = Sha.Nuevo()) return s.ComputeHash(b); }
+
+    // Escribe el paquete (un DATOS con id 0) y detrás los registros de cada archivo pequeño
+    void VaciarLote()
+    {
+        if (loteBloques.Count == 0) return;
+        if (loteDatos.Length > 0)
+        {
+            byte[] raw = loteDatos.ToArray(); CompressionLevel nv = Nivel;
+            cola.Add(Task.Run(new Func<Bloque>(delegate ()
+            {
+                Bloque b = Comprimir(raw, 0, true, 0, 0, nv); b.EsPaquete = true; return b;
+            })), cancelar.Token);
+        }
+        foreach (Bloque b in loteBloques) Encolar(b);
+        loteBloques.Clear(); loteHuellas.Clear(); loteDatos.SetLength(0);
+    }
+
     void Carpeta(DirectoryInfo d, string ruta)
     {
         byte[] r = Encoding.UTF8.GetBytes(ruta);
@@ -365,6 +447,11 @@ class Creador
         try { fs = new FileStream(fi.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16, FileOptions.SequentialScan); }
         catch (Exception ex) { Salida.Aviso(ruta + ": no se pudo abrir (" + ex.Message + ")"); return; }
         uint id = ++ultimoId;
+        if (Solido && comp && fi.Length > 0 && fi.Length < F.MIN_FRAG)
+        {
+            using (fs) ArchivoPequeno(fs, fi, ruta, tipo, id);
+            return;
+        }
         using (fs)
         {
             byte[] r = Encoding.UTF8.GetBytes(ruta);
@@ -449,9 +536,10 @@ class Creador
     // Hilo escritor: recibe los bloques en orden, deduplica y escribe.
     void Escribir(Escritor esc)
     {
-        Dictionary<string, KeyValuePair<int, long>> vistos = new Dictionary<string, KeyValuePair<int, long>>();
+        Dictionary<string, Ubicacion> vistos = new Dictionary<string, Ubicacion>();
         SHA256 huella = null;
         EntradaIndice actual = null;
+        int paqueteParte = 0; long paquetePos = 0;
         try
         {
             foreach (Task<Bloque> t in cola.GetConsumingEnumerable(cancelar.Token))
@@ -474,24 +562,44 @@ class Creador
                         }
                         break;
                     case F.DATOS:
-                        string clave = Convert.ToBase64String(b.Hash);
-                        KeyValuePair<int, long> u;
-                        if (vistos.TryGetValue(clave, out u))
+                    case F.PORCION:
+                        if (b.EsPaquete)
                         {
-                            byte[] r = new byte[28];
-                            F.U32(r, 0, b.Id); F.U64(r, 4, (ulong)b.Desplazamiento); F.U32(r, 12, (uint)b.TamOriginal);
-                            F.U32(r, 16, (uint)u.Key); F.U64(r, 20, (ulong)u.Value);
-                            esc.Escribir(F.REFERENCIA, b.Tipo, r);
+                            esc.Escribir(F.DATOS, b.Tipo, b.Metodo, b.Datos, b.Len, out paqueteParte, out paquetePos);
+                            break;
+                        }
+                        string clave = Convert.ToBase64String(b.Hash);
+                        Ubicacion u;
+                        int offset = 0;
+                        if (vistos.TryGetValue(clave, out u) && (b.Clase == F.PORCION || !u.EnPaquete))
+                        {
+                            if (u.EnPaquete) EscribirPorcion(esc, b, u.Parte, u.Pos, u.Offset);
+                            else
+                            {
+                                byte[] r = new byte[28];
+                                F.U32(r, 0, b.Id); F.U64(r, 4, (ulong)b.Desplazamiento); F.U32(r, 12, (uint)b.TamOriginal);
+                                F.U32(r, 16, (uint)u.Parte); F.U64(r, 20, (ulong)u.Pos);
+                                esc.Escribir(F.REFERENCIA, b.Tipo, r);
+                            }
                             duplicado += b.TamOriginal;
-                            parte = u.Key; pos = u.Value;
+                            parte = u.Parte; pos = u.Pos; offset = u.Offset;
+                        }
+                        else if (b.Clase == F.PORCION)
+                        {
+                            if (b.Offset < 0) throw new InvalidOperationException("falta el paquete de un archivo repetido");
+                            EscribirPorcion(esc, b, paqueteParte, paquetePos, b.Offset);
+                            parte = paqueteParte; pos = paquetePos; offset = b.Offset;
+                            Ubicacion n = new Ubicacion(); n.Parte = parte; n.Pos = pos; n.Offset = offset; n.EnPaquete = true;
+                            vistos[clave] = n;
                         }
                         else
                         {
                             esc.Escribir(F.DATOS, b.Tipo, b.Metodo, b.Datos, b.Len, out parte, out pos);
-                            vistos[clave] = new KeyValuePair<int, long>(parte, pos);
+                            Ubicacion n = new Ubicacion(); n.Parte = parte; n.Pos = pos;
+                            vistos[clave] = n;
                         }
                         huella.TransformBlock(b.Hash, 0, 32, null, 0);
-                        Fragmento fr = new Fragmento(); fr.Parte = parte; fr.Pos = pos; fr.Tam = b.TamOriginal;
+                        Fragmento fr = new Fragmento(); fr.Parte = parte; fr.Pos = pos; fr.Offset = offset; fr.Tam = b.TamOriginal;
                         actual.Fragmentos.Add(fr);
                         break;
                     case F.FIN_ARCHIVO:
@@ -512,6 +620,16 @@ class Creador
         }
     }
 
+    // PORCION: el archivo (pequeño) está en el paquete de (parte, pos), a partir de offset
+    static void EscribirPorcion(Escritor esc, Bloque b, int parte, long pos, int offset)
+    {
+        byte[] r = new byte[32];
+        F.U32(r, 0, b.Id); F.U64(r, 4, 0); F.U32(r, 12, (uint)b.TamOriginal);
+        F.U32(r, 16, (uint)parte); F.U64(r, 20, (ulong)pos); F.U32(r, 28, (uint)offset);
+        esc.Escribir(F.PORCION, b.Tipo, r);
+        esc.Version2 = true;
+    }
+
     // Cuerpo del índice (sin comprimir): las entradas de la v1 y, detrás, la receta de cada archivo
     byte[] CuerpoIndice()
     {
@@ -529,13 +647,13 @@ class Creador
         foreach (EntradaIndice e in indice)
         {
             if (e.Clase != F.ARCHIVO) continue;
-            byte[] x = new byte[20 + 16 * e.Fragmentos.Count];
+            byte[] x = new byte[20 + 20 * e.Fragmentos.Count];
             F.U32(x, 0, e.Atributos); F.U32(x, 4, (uint)e.ParteFin); F.U64(x, 8, (ulong)e.PosFin); F.U32(x, 16, (uint)e.Fragmentos.Count);
             int o = 20;
             foreach (Fragmento f in e.Fragmentos)
             {
-                F.U32(x, o, (uint)f.Parte); F.U64(x, o + 4, (ulong)f.Pos); F.U32(x, o + 12, (uint)f.Tam);
-                o += 16;
+                F.U32(x, o, (uint)f.Parte); F.U64(x, o + 4, (ulong)f.Pos); F.U32(x, o + 12, (uint)f.Offset); F.U32(x, o + 16, (uint)f.Tam);
+                o += 20;
             }
             m.Write(x, 0, x.Length);
         }
@@ -608,7 +726,7 @@ class Lector : IDisposable
             byte[] c = new byte[F.CAB_PARTE];
             using (FileStream s = File.OpenRead(f)) { if (s.Read(c, 0, c.Length) < c.Length) continue; }
             if (c[0] != 'C' || c[1] != 'C' || c[2] != 'B' || c[3] != '1') { Salida.Aviso(f + ": no es una parte CCB válida"); continue; }
-            if (F.L16(c, 4) != 1) { Salida.Aviso(f + ": versión del formato no compatible"); continue; }
+            if (F.L16(c, 4) < 1 || F.L16(c, 4) > 2) { Salida.Aviso(f + ": versión del formato no compatible"); continue; }
             byte[] u = new byte[16]; Buffer.BlockCopy(c, 8, u, 0, 16);
             if (Uuid == null) Uuid = u;
             else if (Convert.ToBase64String(u) != Convert.ToBase64String(Uuid)) { Salida.Aviso(f + ": pertenece a otra copia, se ignora"); continue; }
@@ -701,12 +819,12 @@ class Lector : IDisposable
                     if (o + 20 > c.Length) throw new InvalidDataException();
                     e.Atributos = F.L32(c, o); e.ParteFin = (int)F.L32(c, o + 4); e.PosFin = (long)F.L64(c, o + 8);
                     int k = (int)F.L32(c, o + 16); o += 20;
-                    if (k < 0 || o + 16L * k > c.Length) throw new InvalidDataException();
+                    if (k < 0 || o + 20L * k > c.Length) throw new InvalidDataException();
                     e.Fragmentos = new List<Fragmento>(k);
-                    for (int i = 0; i < k; i++, o += 16)
+                    for (int i = 0; i < k; i++, o += 20)
                     {
                         Fragmento f = new Fragmento();
-                        f.Parte = (int)F.L32(c, o); f.Pos = (long)F.L64(c, o + 4); f.Tam = (int)F.L32(c, o + 12);
+                        f.Parte = (int)F.L32(c, o); f.Pos = (long)F.L64(c, o + 4); f.Offset = (int)F.L32(c, o + 12); f.Tam = (int)F.L32(c, o + 16);
                         e.Fragmentos.Add(f);
                     }
                 }
@@ -791,7 +909,7 @@ class Lector : IDisposable
     {
         if (sig == fin) return true;
         Registro r = Leer(parte, sig);
-        return r != null && (r.Clase >= 1 && r.Clase <= F.RECETA || r.Clase == F.FIN_COPIA) && r.Metodo <= 3;
+        return r != null && (r.Clase >= 1 && r.Clase <= F.PORCION || r.Clase == F.FIN_COPIA) && r.Metodo <= 3;
     }
 
     public static string ResumenFin(Registro r)
@@ -856,7 +974,7 @@ class Restaurador
             {
                 case F.CARPETA: Carpeta(r); break;
                 case F.ARCHIVO: Empezar(r); break;
-                case F.DATOS: case F.REFERENCIA: Datos(r); break;
+                case F.DATOS: case F.REFERENCIA: case F.PORCION: Datos(r); break;
                 case F.FIN_ARCHIVO: Terminar(r); break;
                 case F.FIN_COPIA: fin = r; break;
                 case F.RECETA:
@@ -974,6 +1092,24 @@ class Restaurador
         if (a == null || d.Length < 16 || F.L32(d, 0) != a.Id) return;   // fragmento de un archivo cuyo inicio se perdió
         if (a.Saltar) return;
         long desp = (long)F.L64(d, 4); int tam = (int)F.L32(d, 12);
+        if (r.Clase == F.PORCION)
+        {
+            byte[] paq = d.Length >= 32 ? Paquete((int)F.L32(d, 16), (long)F.L64(d, 20)) : null;
+            int off = d.Length >= 32 ? (int)F.L32(d, 28) : -1;
+            if (paq == null || off < 0 || (long)off + tam > paq.Length)
+            {
+                Salida.Aviso(a.Ruta + ": no se encuentra el paquete con sus datos"); a.Danado = true; return;
+            }
+            Pendiente pp = new Pendiente(); pp.Desp = desp;
+            pp.T = Task.Run(delegate ()
+            {
+                byte[] raw = new byte[tam]; Buffer.BlockCopy(paq, off, raw, 0, tam);
+                return new KeyValuePair<byte[], byte[]>(raw, SHA256Hash(raw));
+            });
+            a.Cola.Enqueue(pp);
+            Vaciar(false);
+            return;
+        }
         Registro origen = r;
         if (r.Clase == F.REFERENCIA)
         {
@@ -1016,6 +1152,18 @@ class Restaurador
     }
 
     static byte[] SHA256Hash(byte[] b) { using (SHA256 s = Sha.Nuevo()) return s.ComputeHash(b); }
+
+    // Último paquete descomprimido: los archivos pequeños de un paquete van seguidos, así se descomprime una vez
+    int paqParte; long paqPos = -1; byte[] paqDatos;
+    byte[] Paquete(int parte, long pos)
+    {
+        if (paqDatos != null && paqParte == parte && paqPos == pos) return paqDatos;
+        Registro r = L.Leer(parte, pos);
+        if (r == null || !r.CrcOk || r.Clase != F.DATOS || r.Datos.Length < F.PREFIJO_DATOS) return null;
+        try { paqDatos = Descomprimir(r, (int)F.L32(r.Datos, 12)); } catch (Exception) { return null; }
+        paqParte = parte; paqPos = pos;
+        return paqDatos;
+    }
 
     static byte[] Descomprimir(Registro r, int tam)
     {
@@ -1111,10 +1259,20 @@ class Restaurador
                 long escrito = 0;
                 foreach (Fragmento f in e.Fragmentos)
                 {
+                    byte[] raw;
                     Registro r = L.Leer(f.Parte, f.Pos);
-                    if (r == null || !r.CrcOk || r.Clase != F.DATOS || r.Datos.Length < F.PREFIJO_DATOS || F.L32(r.Datos, 12) != f.Tam)
-                        return false;
-                    byte[] raw = Descomprimir(r, f.Tam);
+                    if (r == null || !r.CrcOk || r.Clase != F.DATOS || r.Datos.Length < F.PREFIJO_DATOS) return false;
+                    if (F.L32(r.Datos, 0) == 0)          // paquete de archivos pequeños
+                    {
+                        byte[] paq = Paquete(f.Parte, f.Pos);
+                        if (paq == null || f.Offset < 0 || (long)f.Offset + f.Tam > paq.Length) return false;
+                        raw = new byte[f.Tam]; Buffer.BlockCopy(paq, f.Offset, raw, 0, f.Tam);
+                    }
+                    else
+                    {
+                        if (F.L32(r.Datos, 12) != f.Tam) return false;
+                        raw = Descomprimir(r, f.Tam);
+                    }
                     h.TransformBlock(SHA256Hash(raw), 0, 32, null, 0);
                     if (s != null) s.Write(raw, 0, raw.Length);
                     escrito += raw.Length;
@@ -1183,7 +1341,7 @@ static class Programa
 
     static int Ayuda()
     {
-        Console.Error.WriteLine("ccb crear <base> [--nivel rapido|normal|maximo] [--parte MB] [--hilos N] [--desde \"aaaa-MM-dd HH:mm:ss\"] [--excluir patrón]... -C <carpeta> <elemento>...");
+        Console.Error.WriteLine("ccb crear <base> [--nivel rapido|normal|maximo] [--parte MB (4000; 0 = sin partes)] [--sin-solido] [--hilos N] [--desde \"aaaa-MM-dd HH:mm:ss\"] [--excluir patrón]... -C <carpeta> <elemento>...");
         Console.Error.WriteLine("ccb extraer <archivo.001.ccb|archivo.ccbx> <destino> [--no-sobrescribir] [--solo patrón]");
         Console.Error.WriteLine("ccb verificar <archivo.001.ccb|archivo.ccbx>");
         Console.Error.WriteLine("ccb listar <archivo.001.ccb|archivo.ccbx>");
@@ -1210,7 +1368,11 @@ static class Programa
                     string n = args[++i].ToLowerInvariant();
                     c.Nivel = n == "rapido" ? CompressionLevel.Fastest : CompressionLevel.Optimal;
                     break;
-                case "--parte": c.MaxParte = Math.Max(8, long.Parse(args[++i], CultureInfo.InvariantCulture)) * 1024 * 1024; break;
+                case "--parte":
+                    long mb = long.Parse(args[++i], CultureInfo.InvariantCulture);
+                    c.MaxParte = mb == 0 ? 0 : Math.Max(8, mb) * 1024 * 1024;     // 0 = una sola parte, sin límite
+                    break;
+                case "--sin-solido": c.Solido = false; break;
                 case "--hilos": c.Hilos = Math.Max(1, int.Parse(args[++i], CultureInfo.InvariantCulture)); break;
                 case "--desde": c.Desde = DateTime.ParseExact(args[++i], "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture); break;
                 case "--excluir": c.Exclusiones.Add(Comodin(args[++i], false)); break;

@@ -117,7 +117,7 @@
 'use strict';
 // ------------------------------------------------------------------ núcleo del formato
 const CCB = (() => {
-  const C = { ARCHIVO: 1, DATOS: 2, REFERENCIA: 3, FIN_ARCHIVO: 4, CARPETA: 5, RECETA: 6, FIN_COPIA: 255 };
+  const C = { ARCHIVO: 1, DATOS: 2, REFERENCIA: 3, FIN_ARCHIVO: 4, CARPETA: 5, RECETA: 6, PORCION: 7, FIN_COPIA: 255 };
   const CAB_PARTE = 32, CAB_REG = 16, MAX_CONTENIDO = 4 * 1024 * 1024 + 64;
   const TABLA = new Uint32Array(256);
   for (let i = 0; i < 256; i++) { let c = i; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; TABLA[i] = c >>> 0; }
@@ -149,7 +149,8 @@ const CCB = (() => {
       if (f.size < 32) { ignorados.push(f.name); continue; }
       const h = await leer(f, 0, 40);
       const firma = String.fromCharCode(h[0], h[1], h[2], h[3]);
-      if ((firma !== 'CCB1' && firma !== 'CCBX') || u16(h, 4) !== 1) { ignorados.push(f.name); continue; }
+      const ver = u16(h, 4);
+      if ((firma !== 'CCB1' || ver < 1 || ver > 2) && (firma !== 'CCBX' || ver !== 1)) { ignorados.push(f.name); continue; }
       const id = hex(h.subarray(8, 24));
       let c = copias.get(id);
       if (!c) { c = { id, partes: new Map(), total: 0, indice: null, nombre: '' }; copias.set(id, c); }
@@ -200,9 +201,9 @@ const CCB = (() => {
         if (o + 20 > b.length) return l;
         const k = u32(b, o + 16), fin = { parte: u32(b, o + 4), pos: u64(b, o + 8) };
         o += 20;
-        if (o + 16 * k > b.length) return l;
+        if (o + 20 * k > b.length) return l;
         const frags = [];
-        for (let i = 0; i < k; i++, o += 16) frags.push({ parte: u32(b, o), pos: u64(b, o + 4), tam: u32(b, o + 12) });
+        for (let i = 0; i < k; i++, o += 20) frags.push({ parte: u32(b, o), pos: u64(b, o + 4), off: u32(b, o + 12), tam: u32(b, o + 16) });
         recetas.push([e, { fin, frags }]);
       }
       for (const [e, r] of recetas) e.receta = r;
@@ -260,6 +261,17 @@ const CCB = (() => {
     return org.metodo === 0 ? org.datos.subarray(16) : org.metodo === 1 ? await inflar(org.datos.subarray(16)) : null;
   }
 
+  // Paquete de archivos pequeños (DATOS con id 0): se guarda el último descomprimido, porque sus archivos van seguidos
+  async function paquete(c, parte, pos) {
+    if (c.paq && c.paq.parte === parte && c.paq.pos === pos) return c.paq.datos;
+    const r = await leerRegistro(c, parte, pos);
+    if (!r || !r.ok || r.clase !== C.DATOS) return null;
+    const datos = await descomprimir(r);
+    if (!datos || datos.length !== u32(r.datos, 12)) return null;
+    c.paq = { parte, pos, datos };
+    return datos;
+  }
+
   // Con receta: lee cada fragmento directamente en su posición, así un daño en otro sitio no le afecta
   async function restaurarConReceta(c, e, partes, destino, op) {
     for (const f of e.receta.frags) if (!c.partes.has(f.parte)) return { estado: 'perdido', motivo: 'falta la parte ' + f.parte };
@@ -271,8 +283,16 @@ const CCB = (() => {
       for (const f of e.receta.frags) {
         if (op.cancelado && op.cancelado()) { danado = 'cancelado'; break; }
         const r = await leerRegistro(c, f.parte, f.pos);
-        if (!r || !r.ok || r.clase !== C.DATOS || u32(r.datos, 12) !== f.tam) { danado = 'fragmento dañado (parte ' + f.parte + ')'; break; }
-        const raw = await descomprimir(r);
+        if (!r || !r.ok || r.clase !== C.DATOS) { danado = 'fragmento dañado (parte ' + f.parte + ')'; break; }
+        let raw;
+        if (u32(r.datos, 0) === 0) {
+          const paq = await paquete(c, f.parte, f.pos);
+          if (!paq || f.off + f.tam > paq.length) { danado = 'paquete dañado (parte ' + f.parte + ')'; break; }
+          raw = paq.subarray(f.off, f.off + f.tam);
+        } else {
+          if (u32(r.datos, 12) !== f.tam) { danado = 'fragmento dañado (parte ' + f.parte + ')'; break; }
+          raw = await descomprimir(r);
+        }
         if (!raw) { danado = 'método de compresión ' + r.metodo + ' no compatible'; break; }
         if (raw.length !== f.tam) { danado = 'fragmento incorrecto'; break; }
         huellas.push(new Uint8Array(await subtle.digest('SHA-256', raw)));
@@ -320,16 +340,24 @@ const CCB = (() => {
         if (!r) { danado = 'parte ' + p + ' dañada'; break; }
         if (!r.ok) { danado = 'fragmento dañado (parte ' + p + ')'; break; }
         pos = r.sig;
-        if (r.clase === C.DATOS || r.clase === C.REFERENCIA) {
+        if (r.clase === C.DATOS && u32(r.datos, 0) === 0) continue;   // paquete de otros archivos pequeños
+        if (r.clase === C.DATOS || r.clase === C.REFERENCIA || r.clase === C.PORCION) {
           const d = r.datos;
           if (u32(d, 0) !== id) { danado = 'faltan fragmentos'; break; }
           const desp = u64(d, 4), tam = u32(d, 12);
+          let raw;
+          if (r.clase === C.PORCION) {
+            const paq = await paquete(c, u32(d, 16), u64(d, 20)), off = u32(d, 28);
+            if (!paq || off + tam > paq.length) { danado = 'no se encuentra el paquete con sus datos'; break; }
+            raw = paq.subarray(off, off + tam);
+          } else {
           let org = r;
           if (r.clase === C.REFERENCIA) {
             org = await leerRegistro(c, u32(d, 16), u64(d, 20));
             if (!org || !org.ok || org.clase !== C.DATOS) { danado = 'no se encuentra un fragmento repetido'; break; }
           }
-          const raw = org.metodo === 0 ? org.datos.subarray(16) : org.metodo === 1 ? await inflar(org.datos.subarray(16)) : null;
+          raw = org.metodo === 0 ? org.datos.subarray(16) : org.metodo === 1 ? await inflar(org.datos.subarray(16)) : null;
+          }
           if (!raw) { danado = 'método de compresión ' + org.metodo + ' no compatible'; break; }
           if (raw.length !== tam || desp !== escrito) { danado = 'fragmento incorrecto'; break; }
           huellas.push(new Uint8Array(await subtle.digest('SHA-256', raw)));

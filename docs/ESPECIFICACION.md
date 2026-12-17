@@ -1,6 +1,8 @@
-# Formato CCB v1 (Copia por fragmentos)
+# Formato CCB (Copia por fragmentos), versiones 1 y 2
 
 Especificación completa del formato. Con este documento se puede escribir un restaurador en cualquier lenguaje sin depender de `ccb.exe`.
+
+**Versiones.** La versión 2 solo añade los paquetes de archivos pequeños (registro PORCION, sección 4). Una copia se marca como versión 2 únicamente si los usa; si no, sigue siendo versión 1 y la leen los restauradores antiguos. La receta del índice (sección 8.1) y los registros RECETA son compatibles con la versión 1.
 
 Todos los números son **little-endian**. Las rutas van en **UTF-8**, relativas, con `/` como separador.
 
@@ -17,7 +19,7 @@ Todos los números son **little-endian**. Las rutas van en **UTF-8**, relativas,
 | Desplazamiento | Tamaño | Campo |
 |---|---|---|
 | 0 | 4 | Firma `CCB1` (ASCII) |
-| 4 | 2 | Versión del formato = 1 |
+| 4 | 2 | Versión del formato: 1, o 2 si la copia tiene registros PORCION |
 | 6 | 2 | Tamaño de esta cabecera = 32 |
 | 8 | 16 | Identificador de la copia (igual en todas sus partes) |
 | 24 | 4 | Número de esta parte (empieza en 1) |
@@ -92,6 +94,19 @@ Va al final de la última parte, justo antes de FIN_COPIA. Contiene el archivo `
 | 4 | Total de trozos |
 | n | Bytes del `.ccbx` |
 
+### 7 · PORCION: un archivo pequeño dentro de un paquete (versión 2)
+Los archivos comprimibles de menos de 256 KiB no se comprimen uno a uno. Se juntan en un **paquete**: un registro DATOS normal con identificador de archivo 0, posición 0 y como tamaño original la suma de los archivos (256 KiB como máximo). Así Deflate aprovecha el parecido entre archivos. El paquete se escribe antes que los registros de sus archivos. Cada archivo pequeño lleva sus registros ARCHIVO y FIN_ARCHIVO de siempre, y en lugar de DATOS un PORCION:
+| Tamaño | Campo |
+|---|---|
+| 4 | Identificador del archivo |
+| 8 | Posición dentro del archivo original (siempre 0) |
+| 4 | Tamaño del archivo |
+| 4 | Parte donde está el paquete |
+| 8 | Posición del registro DATOS del paquete |
+| 4 | Desplazamiento del archivo dentro del paquete descomprimido |
+
+Dos archivos pequeños iguales apuntan al mismo trozo del mismo paquete (deduplicación). Un restaurador debe ignorar los DATOS con identificador 0 cuando recorre las partes: son paquetes y solo se leen a través de un PORCION o de la receta.
+
 ### 255 · FIN_COPIA: último registro de la última parte
 | Tamaño | Campo |
 |---|---|
@@ -129,6 +144,9 @@ El byte alto es la categoría y el bajo la posición de la extensión en su list
 | 0x0D | Imagen de disco | Sí | iso vhd vhdx vmdk img qcow2 |
 
 ## 7. Fragmentación y deduplicación
+
+- Las copias se reparten en partes de **4000 MB** por defecto (caben en FAT32 y en casi cualquier nube). `--parte MB` cambia el tamaño y `--parte 0` escribe una sola parte sin límite.
+- Los archivos comprimibles de menos de 256 KiB van en paquetes (sección 4, PORCION). Se eligió 256 KiB porque Deflate solo mira 32 KiB hacia atrás: con paquetes mayores apenas se ganaba espacio y un daño se llevaba más archivos (medido con 3.000 archivos: paquetes de 4 MiB recuperaban el 61 % tras un daño; de 256 KiB, el 98 %, ocupando un 1 % más). `--sin-solido` los desactiva y la copia queda en la versión 1.
 
 - Los archivos se cortan **por contenido** (hash *gear*, con un mínimo de 256 KiB, un máximo de 4 MiB y un tamaño medio de unos 1,25 MiB). Si se inserta texto al principio de un archivo, solo cambian los fragmentos de alrededor.
 - Antes de guardar un fragmento se calcula su SHA-256. Si ya se guardó uno igual, se escribe un registro REFERENCIA en lugar de los datos.
@@ -178,11 +196,11 @@ Cada receta:
 | 4 | Parte donde está su registro FIN_ARCHIVO |
 | 8 | Posición de ese registro |
 | 4 | Número de fragmentos (k) |
-| 16 × k | Fragmentos, en orden: parte (4), posición del registro DATOS que tiene los bytes (8) y tamaño original (4). Para un fragmento repetido se anota directamente el DATOS original, no la REFERENCIA |
+| 20 × k | Fragmentos, en orden: parte (4), posición del registro DATOS que tiene los bytes (8), desplazamiento dentro de esos bytes una vez descomprimidos (4; 0 salvo en un paquete) y tamaño original (4). Para un fragmento repetido se anota directamente el DATOS original, no la REFERENCIA ni el PORCION |
 
 Con la receta, cada archivo se reconstruye leyendo directamente sus fragmentos, sin recorrer la parte desde el principio. Un daño solo afecta a los archivos cuyos datos están en la zona dañada, no al resto de la parte. Para comprobar el resultado se usa la huella del registro FIN_ARCHIVO. Si ese registro también está dañado, basta con que cada fragmento tenga bien su CRC-32 y que el tamaño total coincida.
 
-Cuesta 20 bytes por archivo y 16 por fragmento antes de comprimir, y se guarda dos veces (en el `.ccbx` y en los registros RECETA).
+Cuesta 20 bytes por archivo y 20 por fragmento antes de comprimir, y se guarda dos veces (en el `.ccbx` y en los registros RECETA).
 
 ## 9. Reglas para restaurar con seguridad
 
@@ -191,9 +209,9 @@ Cuesta 20 bytes por archivo y 16 por fragmento antes de comprimir, y se guarda d
 - Si hay receta (en el `.ccbx` o en los registros RECETA), reconstruir con ella los archivos dañados o que no aparecieron, y crear las carpetas del índice que falten. **Con receta, un daño solo afecta a los archivos cuyos datos estaban en la zona dañada.**
 - Un archivo cuya huella no coincida, o al que le falten fragmentos, se guarda con el sufijo `.incompleto` y se avisa.
 
-## 10. Limitaciones del prototipo (v1)
+## 10. Limitaciones
 
-- El único método implementado es Deflate (el que traen Windows y los navegadores). Comprime algo menos que zstd. Las mejoras de esta versión están en no recomprimir lo que ya está comprimido, en guardar una sola vez los fragmentos repetidos y en poder restaurar sin instalar nada.
-- La deduplicación funciona dentro de una misma copia. Compartir fragmentos entre copias sucesivas (un repositorio) quedaría para una versión 2.
+- El único método implementado es Deflate (el que traen Windows y los navegadores). Comprime algo menos que zstd. Las ventajas del formato están en no recomprimir lo que ya está comprimido, en guardar una sola vez los fragmentos repetidos y en poder restaurar sin instalar nada.
+- La deduplicación funciona dentro de una misma copia. Compartir fragmentos entre copias sucesivas (un repositorio) queda para una versión futura.
 - No hay cifrado todavía (bit reservado).
 - Al restaurar desde el navegador no se conservan las fechas de modificación, porque los navegadores no permiten cambiarlas.

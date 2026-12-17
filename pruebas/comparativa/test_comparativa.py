@@ -139,6 +139,14 @@ class PruebasRegresionCcb(Base):
         zip_ = M.medir(c, self._formato("zip -6"), self.tmp / "m", 1)
         self.assertLessEqual(ccb.tamano, 1.03 * zip_.tamano)
 
+    def test_archivos_pequenos_en_paquetes(self):
+        """Con paquetes (bloques sólidos), miles de archivos pequeños ocupan menos que en ZIP."""
+        c = D.generar("pequenos", self.tmp / "p", 0.3)
+        ccb = M.medir(c, CCB, self.tmp / "m", 1)
+        zip_ = M.medir(c, self._formato("zip -6"), self.tmp / "m", 1)
+        self.assertTrue(ccb.ok and zip_.ok)
+        self.assertLess(ccb.tamano, 0.85 * zip_.tamano, f"CCB {ccb.tamano} frente a zip {zip_.tamano}")
+
     def test_no_infla_multimedia(self):
         c = D.generar("multimedia", self.tmp / "mm", 0.05)
         r = M.medir(c, CCB, self.tmp / "m", 1)

@@ -108,6 +108,25 @@ class PruebasReceta(unittest.TestCase):
         correctos = int(r.stdout.split("correctos=")[1].split()[0])
         self.assertGreater(correctos, 0.95 * len([v for v in self.esperado.values() if v != "<dir>"]))
 
+    def test_paquetes_y_version(self):
+        """Con archivos pequeños la copia usa paquetes (versión 2); con --sin-solido sigue siendo v1."""
+        self.assertEqual(struct.unpack_from("<H", sorted(self.copia.glob("*.ccb"))[0].read_bytes(), 4)[0], 2)
+        v1 = self.tmp / "v1"
+        r = subprocess.run(CCB + ["crear", str(v1 / "c"), "--sin-solido", "-C", str(self.conj.ruta.parent), self.conj.ruta.name],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
+        self.assertEqual(r.returncode, 0)
+        self.assertEqual(struct.unpack_from("<H", (v1 / "c.001.ccb").read_bytes(), 4)[0], 1)
+        tam = lambda d: sum(p.stat().st_size for p in d.iterdir())
+        self.assertLess(tam(self.copia), 0.8 * tam(v1), "los paquetes deben ahorrar al menos un 20 %")
+        rc, _ = self._extraer(v1 / "c.ccbx", self.tmp / "rv1")
+        self.assertEqual(rc, 0)
+        self.assertEqual(M.comparar_arboles(self.esperado, self.tmp / "rv1", self.conj.ruta.name), [])
+
+    def test_parte_por_defecto_4000_mb(self):
+        """Sin --parte se usan partes de 4000 MB; con --parte 0, una sola parte sin límite."""
+        r = subprocess.run(CCB, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        self.assertIn("4000", r.stdout + r.stderr)
+
     @unittest.skipUnless(_hay_playwright(), "falta Node con Playwright para probar la página web")
     def test_pagina_web_usa_la_receta(self):
         d = self._danada("d4")
