@@ -40,7 +40,7 @@ class PruebasReceta(unittest.TestCase):
         cls.esperado = D.manifiesto(cls.conj.ruta)
         cls.copia = cls.tmp / "copia"
         r = subprocess.run(CCB + ["crear", str(cls.copia / "c"), "-C", str(cls.conj.ruta.parent), cls.conj.ruta.name],
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
         assert r.returncode == 0, r.stdout + r.stderr
 
     @classmethod
@@ -58,7 +58,7 @@ class PruebasReceta(unittest.TestCase):
 
     def _extraer(self, origen: Path, destino: Path) -> tuple[int, str]:
         shutil.rmtree(destino, ignore_errors=True)
-        r = subprocess.run(CCB + ["extraer", str(origen), str(destino)], capture_output=True, text=True)
+        r = subprocess.run(CCB + ["extraer", str(origen), str(destino)], capture_output=True, text=True, encoding="utf-8", errors="replace")
         return r.returncode, r.stdout
 
     def _intactos(self, raiz: Path) -> tuple[int, int]:
@@ -103,7 +103,7 @@ class PruebasReceta(unittest.TestCase):
 
     def test_verificar_cuenta_lo_reconstruible(self):
         d = self._danada("d3")
-        r = subprocess.run(CCB + ["verificar", str(d / "c.ccbx")], capture_output=True, text=True)
+        r = subprocess.run(CCB + ["verificar", str(d / "c.ccbx")], capture_output=True, text=True, encoding="utf-8", errors="replace")
         self.assertEqual(r.returncode, 1)                         # hay archivos dañados de verdad
         correctos = int(r.stdout.split("correctos=")[1].split()[0])
         self.assertGreater(correctos, 0.95 * len([v for v in self.esperado.values() if v != "<dir>"]))
