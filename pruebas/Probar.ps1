@@ -87,7 +87,9 @@ Comprobar 'parte perdida con índice: nombra los archivos perdidos' ($r.Rc -eq 1
 Comprobar 'parte perdida: el resto se restaura y lo dañado queda como .incompleto' ((Test-Path "$rd\Datos\leer.txt") -and @(Get-ChildItem $rd -Recurse -Filter *.incompleto).Count -ge 1)
 Remove-Item "$dan\Prueba.ccbx"
 $r = Ccb verificar "$dan\Prueba.001.ccb"
-Comprobar 'parte perdida sin índice: cuenta los archivos perdidos' ($r.Rc -eq 1 -and ($r.Salida -match 'archivos perdidos')) ($r.Salida -join ' | ')
+# Sin .ccbx se usa la copia de la receta de la última parte, así que se siguen sabiendo los nombres
+$perdidos = @($r.Salida | Where-Object { $_ -like '*perdido (estaba en una parte*' }).Count
+Comprobar 'parte perdida sin índice: la receta de la última parte nombra los perdidos' ($r.Rc -eq 1 -and ($r.Salida -match '^RECETA se usa la copia') -and $perdidos -ge 1) ($r.Salida -join ' | ')
 
 # ---------------------------------------------------------------- 4. rutas peligrosas (copia creada a mano)
 Add-Type -TypeDefinition 'public static class CrcPrueba { public static uint Calc(byte[] b) { uint c = 0xFFFFFFFF; foreach (byte x in b) { c ^= x; for (int k = 0; k < 8; k++) c = (c & 1) != 0 ? 0xEDB88320u ^ (c >> 1) : c >> 1; } return ~c; } }'
