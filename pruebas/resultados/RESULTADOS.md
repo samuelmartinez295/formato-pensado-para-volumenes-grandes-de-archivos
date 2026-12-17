@@ -2,6 +2,8 @@
 
 Medido el 2026-12-17 00:09 en Intel(R) Xeon(R) Processor @ 2.30GHz (4 hilos), Linux-6.18.44-fc-v2641-x86_64-with-glibc2.39, Python 3.13.18. Escala de datos 1.0, 3 pasada(s) por formato (se da la mediana). Se genera con `python pruebas/comparativa/comparar.py`.
 
+> Tras añadir la receta se midieron de nuevo las filas de CCB: tamaño, ratio y recuperación tras daño son de la nueva medida. Los tiempos son los de la primera, porque una prueba A/B en el mismo equipo dio la misma velocidad con y sin receta y el equipo iba más lento en la segunda medida.
+
 Columnas: **Ratio** = original / comprimido (más es mejor). **MB/s** sobre el tamaño original. **Memoria** = pico del proceso más grande. **Íntegro** = la extracción es idéntica bit a bit (SHA-256 de cada archivo). **Tras daño** = % de archivos recuperados intactos tras sobrescribir 4 KB en mitad de los datos comprimidos. En negrita, el mejor de cada columna. ◆ = en la frontera de Pareto tamaño/tiempo de compresión.
 
 ## Análisis
@@ -9,8 +11,8 @@ Columnas: **Ratio** = original / comprimido (más es mejor). **MB/s** sobre el t
 - **Texto (CSV, registro, JSON):** CCB normal ocupa un 127 % más que el mejor (tar.xz -6); extrae a 210 MB/s frente a 559 MB/s del más rápido (tar.zst -3); tras dañar 4 KB recupera el 67 % de los archivos (el peor, tar.bz2 -9: 0 %).
 - **Archivos únicos:** CCB normal ocupa un 3 % más que el mejor (tar.xz -6); extrae a 195 MB/s frente a 613 MB/s del más rápido (tar.zst -19); tras dañar 4 KB recupera el 86 % de los archivos (el peor, tar.bz2 -9: 14 %).
 - **Con copias y versiones:** CCB normal ocupa un 14 % más que el mejor (tar.zst -19 --long); extrae a 208 MB/s frente a 688 MB/s del más rápido (tar.zst -3); tras dañar 4 KB recupera el 80 % de los archivos (el peor, tar.bz2 -9: 27 %).
-- **Muchos archivos pequeños:** CCB normal ocupa un 669 % más que el mejor (tar.bz2 -9); extrae a 6 MB/s frente a 83 MB/s del más rápido (tar.zst -19); tras dañar 4 KB recupera el 50 % de los archivos (el peor, tar.br -9: 0 %).
-- **Multimedia ya comprimida:** CCB normal ocupa un 0 % menos que el mejor de los demás (7z -mx5); extrae a 169 MB/s frente a 750 MB/s del más rápido (tar.lz4); tras dañar 4 KB recupera el 88 % de los archivos (el peor, tar.bz2 -9: 62 %).
+- **Muchos archivos pequeños:** CCB normal ocupa un 710 % más que el mejor (tar.bz2 -9); extrae a 6 MB/s frente a 83 MB/s del más rápido (tar.zst -19); tras dañar 4 KB recupera el 100 % de los archivos (el peor, tar.br -9: 0 %).
+- **Multimedia ya comprimida:** CCB normal ocupa un 0 % más que el mejor (7z -mx5); extrae a 169 MB/s frente a 750 MB/s del más rápido (tar.lz4); tras dañar 4 KB recupera el 88 % de los archivos (el peor, tar.bz2 -9: 62 %).
 
 ## Texto (CSV, registro, JSON)
 
@@ -47,8 +49,8 @@ Columnas: **Ratio** = original / comprimido (más es mejor). **MB/s** sobre el t
 | tar.zst -3 ◆ | 33,6 MB | 1,33 | 24,6 % | **0,07 s (629 MB/s)** | 0,08 s (578 MB/s) | 86/8 MB | ✓ | 71 % |
 | zip -6 | 33,8 MB | 1,32 | 24,2 % | 0,91 s (49 MB/s) | 0,22 s (206 MB/s) | 8/8 MB | ✓ | **86 %** |
 | tar.gz -6 | 33,8 MB | 1,32 | 24,2 % | 1,00 s (44 MB/s) | 0,22 s (202 MB/s) | 8/8 MB | ✓ | **86 %** |
-| CCB normal | 33,8 MB | 1,32 | 24,2 % | 0,32 s (140 MB/s) | 0,23 s (195 MB/s) | 142/56 MB | ✓ | **86 %** |
-| CCB maximo | 33,8 MB | 1,32 | 24,2 % | 0,33 s (135 MB/s) | 0,26 s (172 MB/s) | 142/56 MB | ✓ | **86 %** |
+| CCB normal | 33,9 MB | 1,32 | 24,2 % | 0,32 s (140 MB/s) | 0,23 s (195 MB/s) | 142/56 MB | ✓ | **86 %** |
+| CCB maximo | 33,9 MB | 1,32 | 24,2 % | 0,33 s (135 MB/s) | 0,26 s (172 MB/s) | 142/56 MB | ✓ | **86 %** |
 | CCB rapido | 34,3 MB | 1,30 | 23,2 % | 0,30 s (151 MB/s) | 0,25 s (182 MB/s) | 141/56 MB | ✓ | **86 %** |
 | tar.lz4 | 35,3 MB | 1,27 | 21,0 % | 0,08 s (554 MB/s) | 0,07 s (602 MB/s) | 10/8 MB | ✓ | **86 %** |
 
@@ -87,10 +89,10 @@ Columnas: **Ratio** = original / comprimido (más es mejor). **MB/s** sobre el t
 | tar.gz -6 ◆ | 525 KB | 7,99 | 87,5 % | 0,13 s (31 MB/s) | 0,05 s (78 MB/s) | 8/8 MB | ✓ | 50 % |
 | tar.zst -3 ◆ | 562 KB | 7,46 | 86,6 % | 0,06 s (72 MB/s) | 0,06 s (65 MB/s) | 11/8 MB | ✓ | 46 % |
 | tar.lz4 ◆ | 1,1 MB | 3,68 | 72,9 % | **0,05 s (84 MB/s)** | 0,06 s (64 MB/s) | 8/8 MB | ✓ | 50 % |
-| zip -6 | 1,5 MB | 2,68 | 62,7 % | 0,13 s (32 MB/s) | 0,10 s (40 MB/s) | 8/8 MB | ✓ | **100 %** |
-| CCB normal | 1,6 MB | 2,53 | 60,5 % | 2,13 s (2 MB/s) | 0,71 s (6 MB/s) | 139/48 MB | ✓ | 50 % |
-| CCB maximo | 1,6 MB | 2,53 | 60,5 % | 1,82 s (2 MB/s) | 0,59 s (7 MB/s) | 150/48 MB | ✓ | 50 % |
-| CCB rapido | 1,7 MB | 2,45 | 59,2 % | 1,75 s (2 MB/s) | 0,66 s (6 MB/s) | 139/47 MB | ✓ | 50 % |
+| zip -6 | 1,5 MB | 2,68 | 62,7 % | 0,13 s (32 MB/s) | 0,10 s (40 MB/s) | 8/8 MB | ✓ | 100 % |
+| CCB normal | 1,7 MB | 2,40 | 58,4 % | 2,13 s (2 MB/s) | 0,71 s (6 MB/s) | 139/48 MB | ✓ | **100 %** |
+| CCB maximo | 1,7 MB | 2,40 | 58,4 % | 1,82 s (2 MB/s) | 0,59 s (7 MB/s) | 150/48 MB | ✓ | **100 %** |
+| CCB rapido | 1,8 MB | 2,33 | 57,0 % | 1,75 s (2 MB/s) | 0,66 s (6 MB/s) | 139/47 MB | ✓ | **100 %** |
 
 ## Multimedia ya comprimida
 
@@ -98,12 +100,12 @@ Columnas: **Ratio** = original / comprimido (más es mejor). **MB/s** sobre el t
 
 | Formato | Tamaño | Ratio | Ahorro | Comprimir | Extraer | Memoria (c/x) | Íntegro | Tras daño |
 |---|---:|---:|---:|---:|---:|---:|:-:|---:|
-| CCB rapido | **46,0 MB** | 1,00 | -0,0 % | 0,22 s (213 MB/s) | 0,27 s (171 MB/s) | 89/68 MB | ✓ | **88 %** |
-| CCB normal | **46,0 MB** | 1,00 | -0,0 % | 0,23 s (203 MB/s) | 0,27 s (169 MB/s) | 88/68 MB | ✓ | **88 %** |
-| CCB maximo ◆ | **46,0 MB** | 1,00 | -0,0 % | 0,21 s (214 MB/s) | 0,25 s (182 MB/s) | 91/67 MB | ✓ | **88 %** |
-| 7z -mx5 | 46,0 MB | 1,00 | -0,0 % | 3,97 s (12 MB/s) | 0,11 s (418 MB/s) | 197/98 MB | ✓ | **88 %** |
+| 7z -mx5 ◆ | **46,0 MB** | 1,00 | -0,0 % | 3,97 s (12 MB/s) | 0,11 s (418 MB/s) | 197/98 MB | ✓ | **88 %** |
 | tar.zst -19 --long | 46,0 MB | 1,00 | -0,0 % | 18,76 s (2 MB/s) | 0,08 s (570 MB/s) | 185/50 MB | ✓ | 75 % |
 | tar.zst -19 | 46,0 MB | 1,00 | -0,0 % | 10,18 s (5 MB/s) | 0,09 s (540 MB/s) | 258/13 MB | ✓ | 75 % |
+| CCB rapido | 46,0 MB | 1,00 | -0,0 % | 0,22 s (213 MB/s) | 0,27 s (171 MB/s) | 89/68 MB | ✓ | **88 %** |
+| CCB normal | 46,0 MB | 1,00 | -0,0 % | 0,23 s (203 MB/s) | 0,27 s (169 MB/s) | 88/68 MB | ✓ | **88 %** |
+| CCB maximo ◆ | 46,0 MB | 1,00 | -0,0 % | 0,21 s (214 MB/s) | 0,25 s (182 MB/s) | 91/67 MB | ✓ | **88 %** |
 | tar.br -9 | 46,0 MB | 1,00 | -0,0 % | 2,94 s (16 MB/s) | 0,11 s (436 MB/s) | 72/19 MB | ✓ | **88 %** |
 | tar.zst -3 ◆ | 46,0 MB | 1,00 | -0,0 % | **0,08 s (566 MB/s)** | 0,09 s (495 MB/s) | 74/8 MB | ✓ | 75 % |
 | zip -6 | 46,0 MB | 1,00 | -0,0 % | 0,94 s (49 MB/s) | 0,23 s (197 MB/s) | 8/8 MB | ✓ | **88 %** |
@@ -126,9 +128,9 @@ Media geométrica sobre los conjuntos medidos (cada conjunto pesa lo mismo, sea 
 | tar.br -9 | 2,89 | 11 | 265 | ✓ |
 | tar.zst -3 | 2,48 | 398 | 372 | ✓ |
 | tar.gz -6 | 2,47 | 43 | 170 | ✓ |
-| CCB normal | 2,33 | 66 | 96 | ✓ |
-| CCB maximo | 2,33 | 69 | 97 | ✓ |
-| CCB rapido | 2,20 | 78 | 94 | ✓ |
+| CCB normal | 2,30 | 66 | 96 | ✓ |
+| CCB maximo | 2,30 | 69 | 97 | ✓ |
+| CCB rapido | 2,18 | 78 | 94 | ✓ |
 | zip -6 | 1,99 | 48 | 151 | ✓ |
 | tar.lz4 | 1,86 | 357 | 386 | ✓ |
 

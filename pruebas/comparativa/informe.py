@@ -117,6 +117,8 @@ def markdown(resultados: list[dict], meta: dict) -> str:
     md.append(f"Medido el {e['fecha']} en {e['cpu']} ({e['hilos']} hilos), {e['sistema']}, Python {e['python']}. "
               f"Escala de datos {meta['escala']}, {meta['repeticiones']} pasada(s) por formato (se da la mediana). "
               "Se genera con `python pruebas/comparativa/comparar.py`.")
+    if meta.get("nota"):
+        md += ["", f"> {meta['nota']}"]
     md += ["", "Columnas: **Ratio** = original / comprimido (más es mejor). **MB/s** sobre el tamaño original. "
            "**Memoria** = pico del proceso más grande. **Íntegro** = la extracción es idéntica bit a bit (SHA-256 de cada archivo). "
            "**Tras daño** = % de archivos recuperados intactos tras sobrescribir 4 KB en mitad de los datos comprimidos. "

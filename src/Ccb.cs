@@ -30,8 +30,9 @@ using System.Threading.Tasks;
 
 static class F
 {
-    public const ushort ARCHIVO = 1, DATOS = 2, REFERENCIA = 3, FIN_ARCHIVO = 4, CARPETA = 5, FIN_COPIA = 255;
+    public const ushort ARCHIVO = 1, DATOS = 2, REFERENCIA = 3, FIN_ARCHIVO = 4, CARPETA = 5, RECETA = 6, FIN_COPIA = 255;
     public const byte GUARDADO = 0, DEFLATE = 1;
+    public static readonly byte[] FIRMA_RECETA = { (byte)'R', (byte)'C', (byte)'T', (byte)'1' };
     public const int CAB_PARTE = 32, CAB_REG = 16, PREFIJO_DATOS = 16;
     public const int MIN_FRAG = 256 * 1024, MAX_FRAG = 4 * 1024 * 1024, MAX_CONTENIDO = MAX_FRAG + 64;
     public const ulong MASCARA = 0xFFFFF00000000000UL;
@@ -152,6 +153,14 @@ class Bloque
 class EntradaIndice
 {
     public byte Clase; public ushort Tipo; public int Parte; public long Pos; public long Tamano, Mtime; public string Ruta;
+    // Receta (solo archivos, null si el índice no la trae): cómo reconstruir el archivo sin recorrer las partes
+    public uint Atributos; public int ParteFin; public long PosFin; public List<Fragmento> Fragmentos;
+}
+
+// Un fragmento de la receta: dónde está el registro DATOS con sus bytes y qué parte del archivo ocupa
+class Fragmento
+{
+    public int Parte; public long Pos; public int Tam;
 }
 
 class Escritor : IDisposable
@@ -252,12 +261,14 @@ class Creador
             cola.CompleteAdding();
             hilo.Join();
             if (errorEscritor != null) throw errorEscritor;
+            byte[] cuerpo = CuerpoIndice();
+            EscribirReceta(esc, cuerpo);
             byte[] fin = new byte[32];
             F.U32(fin, 0, (uint)archivos); F.U32(fin, 4, (uint)carpetas);
             F.U64(fin, 8, (ulong)original); F.U64(fin, 16, (ulong)esc.Ocupado); F.U64(fin, 24, (ulong)duplicado);
             esc.Escribir(F.FIN_COPIA, 0, fin);
             esc.Terminar();
-            EscribirIndice(esc);
+            using (FileStream f = new FileStream(Base + ".ccbx", FileMode.Create)) { byte[] x = Indice(esc, cuerpo); f.Write(x, 0, x.Length); }
             ok = true;
         }
         catch (OperationCanceledException)
@@ -440,6 +451,7 @@ class Creador
     {
         Dictionary<string, KeyValuePair<int, long>> vistos = new Dictionary<string, KeyValuePair<int, long>>();
         SHA256 huella = null;
+        EntradaIndice actual = null;
         try
         {
             foreach (Task<Bloque> t in cola.GetConsumingEnumerable(cancelar.Token))
@@ -454,7 +466,12 @@ class Creador
                         EntradaIndice e = new EntradaIndice();
                         e.Clase = (byte)b.Clase; e.Tipo = b.Tipo; e.Parte = parte; e.Pos = pos; e.Tamano = b.Tamano; e.Mtime = b.Mtime; e.Ruta = b.Ruta;
                         indice.Add(e);
-                        if (b.Clase == F.ARCHIVO) { if (huella != null) huella.Dispose(); huella = Sha.Nuevo(); }
+                        if (b.Clase == F.ARCHIVO)
+                        {
+                            if (huella != null) huella.Dispose();
+                            huella = Sha.Nuevo();
+                            e.Atributos = F.L32(b.Datos, 20); e.Fragmentos = new List<Fragmento>(); actual = e;
+                        }
                         break;
                     case F.DATOS:
                         string clave = Convert.ToBase64String(b.Hash);
@@ -466,6 +483,7 @@ class Creador
                             F.U32(r, 16, (uint)u.Key); F.U64(r, 20, (ulong)u.Value);
                             esc.Escribir(F.REFERENCIA, b.Tipo, r);
                             duplicado += b.TamOriginal;
+                            parte = u.Key; pos = u.Value;
                         }
                         else
                         {
@@ -473,12 +491,14 @@ class Creador
                             vistos[clave] = new KeyValuePair<int, long>(parte, pos);
                         }
                         huella.TransformBlock(b.Hash, 0, 32, null, 0);
+                        Fragmento fr = new Fragmento(); fr.Parte = parte; fr.Pos = pos; fr.Tam = b.TamOriginal;
+                        actual.Fragmentos.Add(fr);
                         break;
                     case F.FIN_ARCHIVO:
                         huella.TransformFinalBlock(new byte[0], 0, 0);
                         Buffer.BlockCopy(huella.Hash, 0, b.Datos, 4, 32);
                         huella.Dispose(); huella = null;
-                        esc.Escribir(F.FIN_ARCHIVO, b.Tipo, b.Datos);
+                        esc.Escribir(F.FIN_ARCHIVO, b.Tipo, F.GUARDADO, b.Datos, b.Datos.Length, out actual.ParteFin, out actual.PosFin);
                         break;
                 }
             }
@@ -492,30 +512,63 @@ class Creador
         }
     }
 
-    void EscribirIndice(Escritor esc)
+    // Cuerpo del índice (sin comprimir): las entradas de la v1 y, detrás, la receta de cada archivo
+    byte[] CuerpoIndice()
     {
-        MemoryStream cuerpo = new MemoryStream();
-        using (DeflateStream d = new DeflateStream(cuerpo, CompressionLevel.Optimal, true))
+        MemoryStream m = new MemoryStream();
+        foreach (EntradaIndice e in indice)
         {
-            foreach (EntradaIndice e in indice)
-            {
-                byte[] r = Encoding.UTF8.GetBytes(e.Ruta);
-                byte[] x = new byte[33 + r.Length];
-                x[0] = e.Clase; F.U16(x, 1, e.Tipo); F.U32(x, 3, (uint)e.Parte); F.U64(x, 7, (ulong)e.Pos);
-                F.U64(x, 15, (ulong)e.Tamano); F.U64(x, 23, (ulong)e.Mtime); F.U16(x, 31, (ushort)r.Length);
-                Buffer.BlockCopy(r, 0, x, 33, r.Length);
-                d.Write(x, 0, x.Length);
-            }
+            byte[] r = Encoding.UTF8.GetBytes(e.Ruta);
+            byte[] x = new byte[33 + r.Length];
+            x[0] = e.Clase; F.U16(x, 1, e.Tipo); F.U32(x, 3, (uint)e.Parte); F.U64(x, 7, (ulong)e.Pos);
+            F.U64(x, 15, (ulong)e.Tamano); F.U64(x, 23, (ulong)e.Mtime); F.U16(x, 31, (ushort)r.Length);
+            Buffer.BlockCopy(r, 0, x, 33, r.Length);
+            m.Write(x, 0, x.Length);
         }
-        byte[] c = cuerpo.ToArray();
-        byte[] h = new byte[40];
-        h[0] = (byte)'C'; h[1] = (byte)'C'; h[2] = (byte)'B'; h[3] = (byte)'X';
-        F.U16(h, 4, 1); F.U16(h, 6, 32); Buffer.BlockCopy(esc.Uuid, 0, h, 8, 16);
-        F.U32(h, 24, (uint)esc.Partes.Count); F.U32(h, 28, (uint)indice.Count);
-        F.U32(h, 32, (uint)c.Length); F.U32(h, 36, Crc32.Seguir(0, c, 0, c.Length));
-        using (FileStream f = new FileStream(Base + ".ccbx", FileMode.Create))
+        m.Write(F.FIRMA_RECETA, 0, 4);
+        foreach (EntradaIndice e in indice)
         {
-            f.Write(h, 0, h.Length); f.Write(c, 0, c.Length);
+            if (e.Clase != F.ARCHIVO) continue;
+            byte[] x = new byte[20 + 16 * e.Fragmentos.Count];
+            F.U32(x, 0, e.Atributos); F.U32(x, 4, (uint)e.ParteFin); F.U64(x, 8, (ulong)e.PosFin); F.U32(x, 16, (uint)e.Fragmentos.Count);
+            int o = 20;
+            foreach (Fragmento f in e.Fragmentos)
+            {
+                F.U32(x, o, (uint)f.Parte); F.U64(x, o + 4, (ulong)f.Pos); F.U32(x, o + 12, (uint)f.Tam);
+                o += 16;
+            }
+            m.Write(x, 0, x.Length);
+        }
+        return m.ToArray();
+    }
+
+    // Archivo .ccbx completo: cabecera de 40 bytes + cuerpo comprimido con Deflate
+    byte[] Indice(Escritor esc, byte[] cuerpo)
+    {
+        MemoryStream comp = new MemoryStream();
+        using (DeflateStream d = new DeflateStream(comp, CompressionLevel.Optimal, true)) d.Write(cuerpo, 0, cuerpo.Length);
+        byte[] c = comp.ToArray();
+        byte[] x = new byte[40 + c.Length];
+        x[0] = (byte)'C'; x[1] = (byte)'C'; x[2] = (byte)'B'; x[3] = (byte)'X';
+        F.U16(x, 4, 1); F.U16(x, 6, 32); Buffer.BlockCopy(esc.Uuid, 0, x, 8, 16);
+        F.U32(x, 24, (uint)esc.Partes.Count); F.U32(x, 28, (uint)indice.Count);
+        F.U32(x, 32, (uint)c.Length); F.U32(x, 36, Crc32.Seguir(0, c, 0, c.Length));
+        Buffer.BlockCopy(c, 0, x, 40, c.Length);
+        return x;
+    }
+
+    // Copia del índice (con la receta) en registros RECETA al final de la última parte, por si se pierde el .ccbx
+    void EscribirReceta(Escritor esc, byte[] cuerpo)
+    {
+        byte[] x = Indice(esc, cuerpo);
+        int max = F.MAX_FRAG, n = (x.Length + max - 1) / max;
+        for (int i = 0; i < n; i++)
+        {
+            int len = Math.Min(max, x.Length - i * max);
+            byte[] r = new byte[8 + len];
+            F.U32(r, 0, (uint)i); F.U32(r, 4, (uint)n);
+            Buffer.BlockCopy(x, i * max, r, 8, len);
+            esc.Escribir(F.RECETA, 0, r);
         }
     }
 }
@@ -612,7 +665,12 @@ class Lector : IDisposable
     {
         string ruta = Base + ".ccbx";
         if (!File.Exists(ruta)) return null;
-        byte[] a = File.ReadAllBytes(ruta);
+        return LeerIndice(File.ReadAllBytes(ruta));
+    }
+
+    // Lee un índice .ccbx (del archivo o de los registros RECETA). Si trae receta, la añade a cada archivo.
+    public List<EntradaIndice> LeerIndice(byte[] a)
+    {
         if (a.Length < 40 || a[0] != 'C' || a[1] != 'C' || a[2] != 'B' || a[3] != 'X') { Salida.Aviso("El índice no es válido; se leen las partes"); return null; }
         byte[] u = new byte[16]; Buffer.BlockCopy(a, 8, u, 0, 16);
         if (Convert.ToBase64String(u) != Convert.ToBase64String(Uuid)) { Salida.Aviso("El índice es de otra copia; se leen las partes"); return null; }
@@ -631,7 +689,81 @@ class Lector : IDisposable
             int lr = F.L16(c, o + 31); e.Ruta = Encoding.UTF8.GetString(c, o + 33, lr);
             o += 33 + lr; l.Add(e);
         }
+        // Receta: firma RCT1 y, para cada archivo en el mismo orden, atributos, huella y fragmentos
+        if (o + 4 <= c.Length && c[o] == 'R' && c[o + 1] == 'C' && c[o + 2] == 'T' && c[o + 3] == '1')
+        {
+            o += 4;
+            try
+            {
+                foreach (EntradaIndice e in l)
+                {
+                    if (e.Clase != F.ARCHIVO) continue;
+                    if (o + 20 > c.Length) throw new InvalidDataException();
+                    e.Atributos = F.L32(c, o); e.ParteFin = (int)F.L32(c, o + 4); e.PosFin = (long)F.L64(c, o + 8);
+                    int k = (int)F.L32(c, o + 16); o += 20;
+                    if (k < 0 || o + 16L * k > c.Length) throw new InvalidDataException();
+                    e.Fragmentos = new List<Fragmento>(k);
+                    for (int i = 0; i < k; i++, o += 16)
+                    {
+                        Fragmento f = new Fragmento();
+                        f.Parte = (int)F.L32(c, o); f.Pos = (long)F.L64(c, o + 4); f.Tam = (int)F.L32(c, o + 12);
+                        e.Fragmentos.Add(f);
+                    }
+                }
+                TieneReceta = true;
+            }
+            catch (InvalidDataException) { foreach (EntradaIndice e in l) e.Fragmentos = null; Salida.Aviso("La receta del índice está incompleta; no se usa"); }
+        }
         return l;
+    }
+
+    public bool TieneReceta;
+
+    // Busca los registros RECETA al final de la copia sin recorrer los registros (por si hay daños antes).
+    // Su cabecera empieza por 06 00 00 00 00 00 00 00 (clase 6, tipo 0, guardado); el CRC confirma cada uno.
+    public byte[] BuscarReceta()
+    {
+        SortedDictionary<int, byte[]> trozos = new SortedDictionary<int, byte[]>();
+        int total = -1;
+        const int V = 8 << 20, SOLAPE = 16;
+        const long LIMITE = 512L << 20;
+        byte[] buf = new byte[V + SOLAPE];
+        for (int p = Total; p >= Math.Max(1, Total - 1); p--)
+        {
+            if (!Partes.ContainsKey(p)) continue;
+            long fin = Longitud(p), ini = fin;
+            while (ini > F.CAB_PARTE && fin - ini < LIMITE)
+            {
+                ini = Math.Max(F.CAB_PARTE, ini - V);
+                int n = (int)Math.Min(V + SOLAPE, fin - ini);
+                FileStream s = Abrir(p); s.Position = ini; Completo(s, buf, n);
+                for (int i = n - SOLAPE; i >= 0; i--)
+                {
+                    if (buf[i] != F.RECETA || buf[i + 1] != 0 || buf[i + 2] != 0 || buf[i + 3] != 0 ||
+                        buf[i + 4] != 0 || buf[i + 5] != 0 || buf[i + 6] != 0 || buf[i + 7] != 0) continue;
+                    Registro r = Leer(p, ini + i);
+                    if (r == null || !r.CrcOk || r.Clase != F.RECETA || r.Datos.Length < 8) continue;
+                    total = (int)F.L32(r.Datos, 4);
+                    byte[] t = new byte[r.Datos.Length - 8]; Buffer.BlockCopy(r.Datos, 8, t, 0, t.Length);
+                    trozos[(int)F.L32(r.Datos, 0)] = t;
+                    if (total > 0 && trozos.Count == total) return Unir(trozos, total);
+                }
+            }
+        }
+        return null;
+    }
+
+    public static byte[] Unir(SortedDictionary<int, byte[]> trozos, int total)
+    {
+        if (total <= 0 || trozos.Count != total) return null;
+        MemoryStream m = new MemoryStream();
+        for (int i = 0; i < total; i++)
+        {
+            byte[] t;
+            if (!trozos.TryGetValue(i, out t)) return null;
+            m.Write(t, 0, t.Length);
+        }
+        return m.ToArray();
     }
 
     // Recorre todas las partes en orden. Tras un registro con cabecera no fiable salta a la parte siguiente.
@@ -659,7 +791,7 @@ class Lector : IDisposable
     {
         if (sig == fin) return true;
         Registro r = Leer(parte, sig);
-        return r != null && (r.Clase >= 1 && r.Clase <= 5 || r.Clase == F.FIN_COPIA) && r.Metodo <= 3;
+        return r != null && (r.Clase >= 1 && r.Clase <= F.RECETA || r.Clase == F.FIN_COPIA) && r.Metodo <= 3;
     }
 
     public static string ResumenFin(Registro r)
@@ -686,6 +818,9 @@ class Restaurador
     Actual a;
     readonly List<KeyValuePair<string, long>> fechasCarpetas = new List<KeyValuePair<string, long>>();
     readonly HashSet<string> vistos = new HashSet<string>();
+    readonly HashSet<string> fallidos = new HashSet<string>();            // dañados al recorrer las partes
+    readonly SortedDictionary<int, byte[]> trozosReceta = new SortedDictionary<int, byte[]>();
+    int totalTrozos;
 
     static readonly char[] Invalidos = { '<', '>', ':', '"', '|', '?', '*', '\\' };
 
@@ -719,15 +854,44 @@ class Restaurador
                 case F.DATOS: case F.REFERENCIA: Datos(r); break;
                 case F.FIN_ARCHIVO: Terminar(r); break;
                 case F.FIN_COPIA: fin = r; break;
+                case F.RECETA:
+                    if (r.Datos.Length >= 8)
+                    {
+                        totalTrozos = (int)F.L32(r.Datos, 4);
+                        byte[] t = new byte[r.Datos.Length - 8]; Buffer.BlockCopy(r.Datos, 8, t, 0, t.Length);
+                        trozosReceta[(int)F.L32(r.Datos, 0)] = t;
+                    }
+                    break;
             }
         }
         if (a != null) { a.Danado = true; Cerrar(null); }
-        if (Destino != null)
-            for (int i = fechasCarpetas.Count - 1; i >= 0; i--)
-                try { Directory.SetLastWriteTimeUtc(fechasCarpetas[i].Key, F.DeMs(fechasCarpetas[i].Value)); } catch { }
         if (fin == null) { Salida.Aviso("no se encontró el final de la copia: puede faltar la última parte"); }
         // Archivos que no aparecieron porque su inicio estaba en una parte que falta o está dañada
         List<EntradaIndice> ind = L.LeerIndice();
+        if (ind == null || !L.TieneReceta) ind = IndiceDeReceta(fallidos.Count > 0 || fin == null) ?? ind;
+        if (ind != null && L.TieneReceta)
+        {
+            // Segunda pasada: los archivos dañados o perdidos se rehacen con la receta, fragmento a fragmento
+            foreach (EntradaIndice e in ind)
+            {
+                if (e.Clase != F.ARCHIVO || e.Fragmentos == null || (Solo != null && !Solo.IsMatch(e.Ruta))) continue;
+                bool fallo = fallidos.Contains(e.Ruta);
+                if (!fallo && vistos.Contains(e.Ruta)) continue;
+                if (Reconstruir(e)) { vistos.Add(e.Ruta); if (fallo) danados--; }
+            }
+        }
+        if (ind != null)
+            foreach (EntradaIndice e in ind)   // carpetas cuyo registro estaba en la zona dañada
+            {
+                if (e.Clase != F.CARPETA || carpetasVistas.Contains(e.Ruta) || (Solo != null && !Solo.IsMatch(e.Ruta))) continue;
+                string seg = RutaSegura(e.Ruta);
+                if (seg == null) continue;
+                carpetas++;
+                if (Destino == null) continue;
+                string full = Path.Combine(Destino, seg);
+                Directory.CreateDirectory(full);
+                fechasCarpetas.Add(new KeyValuePair<string, long>(full, e.Mtime));
+            }
         if (ind != null)
         {
             int n = 0;
@@ -744,12 +908,18 @@ class Restaurador
             int faltan = (int)F.L32(fin.Datos, 0) - vistos.Count;
             if (faltan > 0) { danados += faltan; Salida.Aviso(faltan + " archivos perdidos (estaban en partes que faltan o están dañadas; sin el índice .ccbx no se conocen sus nombres)"); }
         }
+        // Al final: crear archivos dentro de una carpeta cambia su fecha
+        if (Destino != null)
+            for (int i = fechasCarpetas.Count - 1; i >= 0; i--)
+                try { Directory.SetLastWriteTimeUtc(fechasCarpetas[i].Key, F.DeMs(fechasCarpetas[i].Value)); } catch { }
         Salida.Linea(string.Format("RESUMEN {0}={1} carpetas={2} danados={3} omitidos={4}{5}",
             Destino == null ? "correctos" : "restaurados", restaurados, carpetas, danados, omitidos,
             fin != null ? " | copia: " + Lector.ResumenFin(fin) : ""));
         if (danados > 0 || fin == null) return 1;
         return Salida.Avisos > 0 ? 2 : 0;
     }
+
+    readonly HashSet<string> carpetasVistas = new HashSet<string>();
 
     void Carpeta(Registro r)
     {
@@ -760,6 +930,7 @@ class Restaurador
         if (Solo != null && !Solo.IsMatch(ruta)) return;
         string seg = RutaSegura(ruta);
         if (seg == null) { Salida.Aviso("ruta no válida, se omite: " + ruta); return; }
+        carpetasVistas.Add(ruta);
         carpetas++;
         if (Destino == null) return;
         string full = Path.Combine(Destino, seg);
@@ -877,7 +1048,85 @@ class Restaurador
             }
         }
         if (ok) { restaurados++; if (Destino != null) Salida.Linea("X " + x.Ruta); }
-        else { danados++; Salida.Aviso(x.Ruta + ": dañado o incompleto" + (Destino != null ? " (guardado como .incompleto)" : "")); }
+        else { danados++; fallidos.Add(x.Ruta); Salida.Aviso(x.Ruta + ": dañado o incompleto" + (Destino != null ? " (guardado como .incompleto)" : "")); }
+    }
+
+    // Une los registros RECETA de la última parte en un índice (por si falta el .ccbx o es de la v1)
+    List<EntradaIndice> IndiceDeReceta(bool buscar)
+    {
+        byte[] x = Lector.Unir(trozosReceta, totalTrozos);
+        if (x == null && buscar) x = L.BuscarReceta();
+        if (x == null) return null;
+        List<EntradaIndice> l = L.LeerIndice(x);
+        if (l != null && L.TieneReceta) Salida.Linea("RECETA se usa la copia del índice guardada en la última parte");
+        return l;
+    }
+
+    // Rehace un archivo leyendo directamente cada fragmento de la receta. Devuelve true si la huella coincide.
+    bool Reconstruir(EntradaIndice e)
+    {
+        string seg = RutaSegura(e.Ruta);
+        if (seg == null) return false;
+        string destino = Destino == null ? null : Path.Combine(Destino, seg);
+        if (destino != null && NoSobrescribir && !fallidos.Contains(e.Ruta) && File.Exists(destino)) { omitidos++; return true; }
+        FileStream s = null;
+        bool ok = false;
+        try
+        {
+            using (SHA256 h = Sha.Nuevo())
+            {
+                if (destino != null)
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(destino));
+                    if (File.Exists(destino)) File.SetAttributes(destino, FileAttributes.Normal);
+                    s = new FileStream(destino, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20);
+                }
+                long escrito = 0;
+                foreach (Fragmento f in e.Fragmentos)
+                {
+                    Registro r = L.Leer(f.Parte, f.Pos);
+                    if (r == null || !r.CrcOk || r.Clase != F.DATOS || r.Datos.Length < F.PREFIJO_DATOS || F.L32(r.Datos, 12) != f.Tam)
+                        return false;
+                    byte[] raw = Descomprimir(r, f.Tam);
+                    h.TransformBlock(SHA256Hash(raw), 0, 32, null, 0);
+                    if (s != null) s.Write(raw, 0, raw.Length);
+                    escrito += raw.Length;
+                }
+                h.TransformFinalBlock(new byte[0], 0, 0);
+                ok = escrito == e.Tamano;
+                // La huella está en el registro FIN_ARCHIVO. Si ese registro también está dañado, cada fragmento
+                // ya se comprobó con su CRC-32 y el tamaño total coincide.
+                Registro fin = L.Leer(e.ParteFin, e.PosFin);
+                if (ok && fin != null && fin.CrcOk && fin.Clase == F.FIN_ARCHIVO && fin.Datos.Length >= 36)
+                    for (int i = 0; ok && i < 32; i++) if (h.Hash[i] != fin.Datos[4 + i]) ok = false;
+            }
+            return ok;
+        }
+        catch (Exception) { return false; }
+        finally
+        {
+            if (s != null)
+            {
+                s.Dispose();
+                if (ok)
+                {
+                    try
+                    {
+                        File.SetLastWriteTimeUtc(destino, F.DeMs(e.Mtime));
+                        FileAttributes at = (FileAttributes)e.Atributos & (FileAttributes.ReadOnly | FileAttributes.Hidden | FileAttributes.System | FileAttributes.Archive);
+                        if (at != 0) File.SetAttributes(destino, at);
+                        if (File.Exists(destino + ".incompleto")) File.Delete(destino + ".incompleto");
+                    }
+                    catch { }
+                }
+                else try { File.Delete(destino); } catch { }
+            }
+            if (ok)
+            {
+                restaurados++;
+                Salida.Linea((Destino != null ? "X " : "RECETA ") + e.Ruta + " (reconstruido con la receta)");
+            }
+        }
     }
 }
 

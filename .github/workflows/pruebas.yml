@@ -43,6 +43,14 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y -qq zstd brotli lz4 7zip zip unzip xz-utils bzip2
       - name: Compilar
         run: dotnet build src/ccb.csproj -c Release -o dist
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Playwright (para probar el restaurador web)
+        run: |
+          npm install -g playwright@1
+          npx playwright install --with-deps chromium
+          echo "NODE_PATH=$(npm root -g)" >> "$GITHUB_ENV"
       - name: Pruebas de la comparativa
         run: python -m unittest discover -s pruebas/comparativa -v
       - name: Comparativa

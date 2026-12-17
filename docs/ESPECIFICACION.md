@@ -9,7 +9,7 @@ Todos los números son **little-endian**. Las rutas van en **UTF-8**, relativas,
 | Archivo | Contenido |
 |---|---|
 | `Nombre.001.ccb`, `Nombre.002.ccb`, … | Las partes con los datos. Cada una se puede leer por separado. |
-| `Nombre.ccbx` | Índice opcional para listar y restaurar archivos sueltos sin recorrer las partes. Si se pierde, se reconstruye leyendo las partes. |
+| `Nombre.ccbx` | Índice opcional para listar y restaurar archivos sueltos sin recorrer las partes. Desde la revisión 2 lleva también la **receta** de cada archivo (sección 8.1), y hay una copia en la última parte. Si se pierde, se reconstruye leyendo las partes. |
 | `Restaurar_CCB.html` | Restaurador que funciona en el navegador sin conexión. |
 
 ## 2. Cabecera de cada parte (32 bytes)
@@ -84,6 +84,14 @@ Indica que el fragmento es idéntico a otro ya guardado y dónde encontrarlo.
 | 2 | Longitud de la ruta |
 | n | Ruta (UTF-8) |
 
+### 6 · RECETA: copia del índice dentro de la copia (revisión 2)
+Va al final de la última parte, justo antes de FIN_COPIA. Contiene el archivo `.ccbx` completo (cabecera incluida), partido en trozos de 4 MiB como máximo para respetar el tamaño máximo de registro. Tipo = 0 y método = 0, así que su cabecera empieza por los bytes `06 00 00 00 00 00 00 00`: un restaurador puede encontrarla buscando esos bytes desde el final de la parte, aunque haya daños antes, y confirmarla con el CRC.
+| Tamaño | Campo |
+|---|---|
+| 4 | Número de este trozo (empieza en 0) |
+| 4 | Total de trozos |
+| n | Bytes del `.ccbx` |
+
 ### 255 · FIN_COPIA: último registro de la última parte
 | Tamaño | Campo |
 |---|---|
@@ -153,10 +161,34 @@ Cada entrada del cuerpo:
 | 2 | Longitud de la ruta |
 | n | Ruta (UTF-8) |
 
+### 8.1 Receta (revisión 2)
+
+Detrás de la última entrada, el cuerpo puede seguir con la receta. Los lectores de la revisión 1 leen solo las entradas y no ven el resto, así que **la versión de la cabecera sigue siendo 1** y la receta se reconoce por su firma.
+
+| Tamaño | Campo |
+|---|---|
+| 4 | Firma `RCT1` |
+| … | Una receta por cada entrada de clase archivo, en el mismo orden que las entradas |
+
+Cada receta:
+
+| Tamaño | Campo |
+|---|---|
+| 4 | Atributos de Windows |
+| 4 | Parte donde está su registro FIN_ARCHIVO |
+| 8 | Posición de ese registro |
+| 4 | Número de fragmentos (k) |
+| 16 × k | Fragmentos, en orden: parte (4), posición del registro DATOS que tiene los bytes (8) y tamaño original (4). Para un fragmento repetido se anota directamente el DATOS original, no la REFERENCIA |
+
+Con la receta, cada archivo se reconstruye leyendo directamente sus fragmentos, sin recorrer la parte desde el principio. Un daño solo afecta a los archivos cuyos datos están en la zona dañada, no al resto de la parte. Para comprobar el resultado se usa la huella del registro FIN_ARCHIVO. Si ese registro también está dañado, basta con que cada fragmento tenga bien su CRC-32 y que el tamaño total coincida.
+
+Cuesta 20 bytes por archivo y 16 por fragmento antes de comprimir, y se guarda dos veces (en el `.ccbx` y en los registros RECETA).
+
 ## 9. Reglas para restaurar con seguridad
 
 - Rechazar rutas absolutas, con unidad (`C:`), vacías o con `.` o `..` como componente, y caracteres no válidos en Windows (`< > : " | ? *` y de control).
-- Si un registro tiene el CRC mal, ignorarlo y marcar como dañado el archivo al que pertenece. Si su cabecera no es fiable (clase o longitud imposibles), saltar al principio de la parte siguiente. **Un daño afecta como mucho al resto de esa parte.**
+- Si un registro tiene el CRC mal, ignorarlo y marcar como dañado el archivo al que pertenece. Si su cabecera no es fiable (clase o longitud imposibles), saltar al principio de la parte siguiente. **Sin receta, un daño afecta como mucho al resto de esa parte.**
+- Si hay receta (en el `.ccbx` o en los registros RECETA), reconstruir con ella los archivos dañados o que no aparecieron, y crear las carpetas del índice que falten. **Con receta, un daño solo afecta a los archivos cuyos datos estaban en la zona dañada.**
 - Un archivo cuya huella no coincida, o al que le falten fragmentos, se guarda con el sufijo `.incompleto` y se avisa.
 
 ## 10. Limitaciones del prototipo (v1)

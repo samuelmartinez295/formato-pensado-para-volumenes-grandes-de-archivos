@@ -117,7 +117,7 @@
 'use strict';
 // ------------------------------------------------------------------ núcleo del formato
 const CCB = (() => {
-  const C = { ARCHIVO: 1, DATOS: 2, REFERENCIA: 3, FIN_ARCHIVO: 4, CARPETA: 5, FIN_COPIA: 255 };
+  const C = { ARCHIVO: 1, DATOS: 2, REFERENCIA: 3, FIN_ARCHIVO: 4, CARPETA: 5, RECETA: 6, FIN_COPIA: 255 };
   const CAB_PARTE = 32, CAB_REG = 16, MAX_CONTENIDO = 4 * 1024 * 1024 + 64;
   const TABLA = new Uint32Array(256);
   for (let i = 0; i < 256; i++) { let c = i; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; TABLA[i] = c >>> 0; }
@@ -185,10 +185,27 @@ const CCB = (() => {
     if (40 + lc > a.length || crc(0, a.subarray(40, 40 + lc)) !== u32(a, 36)) throw new Error('índice dañado');
     const b = await inflar(a.subarray(40, 40 + lc));
     const l = [];
-    for (let i = 0, o = 0; i < n; i++) {
+    let o = 0;
+    for (let i = 0; i < n; i++) {
       const lr = u16(b, o + 31);
       l.push({ clase: b[o], tipo: u16(b, o + 1), parte: u32(b, o + 3), pos: u64(b, o + 7), tam: u64(b, o + 15), mtime: i64(b, o + 23), ruta: dec.decode(b.subarray(o + 33, o + 33 + lr)) });
       o += 33 + lr;
+    }
+    // Receta (opcional): firma RCT1 y, por cada archivo, atributos, dónde está su FIN_ARCHIVO y sus fragmentos
+    if (o + 4 <= b.length && b[o] === 82 && b[o + 1] === 67 && b[o + 2] === 84 && b[o + 3] === 49) {
+      o += 4;
+      const recetas = [];
+      for (const e of l) {
+        if (e.clase !== C.ARCHIVO) continue;
+        if (o + 20 > b.length) return l;
+        const k = u32(b, o + 16), fin = { parte: u32(b, o + 4), pos: u64(b, o + 8) };
+        o += 20;
+        if (o + 16 * k > b.length) return l;
+        const frags = [];
+        for (let i = 0; i < k; i++, o += 16) frags.push({ parte: u32(b, o), pos: u64(b, o + 4), tam: u32(b, o + 12) });
+        recetas.push([e, { fin, frags }]);
+      }
+      for (const [e, r] of recetas) e.receta = r;
     }
     return l;
   }
@@ -239,9 +256,52 @@ const CCB = (() => {
     return p;
   }
 
+  async function descomprimir(org) {
+    return org.metodo === 0 ? org.datos.subarray(16) : org.metodo === 1 ? await inflar(org.datos.subarray(16)) : null;
+  }
+
+  // Con receta: lee cada fragmento directamente en su posición, así un daño en otro sitio no le afecta
+  async function restaurarConReceta(c, e, partes, destino, op) {
+    for (const f of e.receta.frags) if (!c.partes.has(f.parte)) return { estado: 'perdido', motivo: 'falta la parte ' + f.parte };
+    let w = null;
+    if (destino) { w = await destino.crear(partes, op.noSobrescribir); if (!w) return { estado: 'omitido', motivo: 'ya existe' }; }
+    const huellas = [];
+    let escrito = 0, danado = null;
+    try {
+      for (const f of e.receta.frags) {
+        if (op.cancelado && op.cancelado()) { danado = 'cancelado'; break; }
+        const r = await leerRegistro(c, f.parte, f.pos);
+        if (!r || !r.ok || r.clase !== C.DATOS || u32(r.datos, 12) !== f.tam) { danado = 'fragmento dañado (parte ' + f.parte + ')'; break; }
+        const raw = await descomprimir(r);
+        if (!raw) { danado = 'método de compresión ' + r.metodo + ' no compatible'; break; }
+        if (raw.length !== f.tam) { danado = 'fragmento incorrecto'; break; }
+        huellas.push(new Uint8Array(await subtle.digest('SHA-256', raw)));
+        if (w) await w.escribir(raw, escrito);
+        escrito += raw.length;
+        if (op.alAvanzar) op.alAvanzar(raw.length);
+      }
+      if (!danado && escrito !== e.tam) danado = 'tamaño incorrecto';
+      if (!danado) {
+        // La huella está en FIN_ARCHIVO; si ese registro también está dañado, bastan los CRC de cada fragmento
+        const fin = await leerRegistro(c, e.receta.fin.parte, e.receta.fin.pos);
+        if (fin && fin.ok && fin.clase === C.FIN_ARCHIVO) {
+          const todo = new Uint8Array(huellas.length * 32);
+          huellas.forEach((h, i) => todo.set(h, i * 32));
+          if (hex(new Uint8Array(await subtle.digest('SHA-256', todo))) !== hex(fin.datos.subarray(4, 36))) danado = 'la huella no coincide';
+        }
+      }
+      if (w) await w.cerrar(!danado);
+      return danado ? { estado: 'danado', motivo: danado } : { estado: 'ok', bytes: escrito };
+    } catch (err) {
+      if (w) try { await w.cerrar(false); } catch (e2) { }
+      return { estado: 'danado', motivo: err.message };
+    }
+  }
+
   async function restaurarArchivo(c, e, destino, op) {
     const partes = rutaSegura(e.ruta);
     if (!partes) return { estado: 'invalido', motivo: 'ruta no válida' };
+    if (e.receta) return restaurarConReceta(c, e, partes, destino, op);
     let r = await leerRegistro(c, e.parte, e.pos);
     if (!r) return { estado: 'perdido', motivo: c.partes.has(e.parte) ? 'inicio ilegible' : 'falta la parte ' + e.parte };
     if (!r.ok || r.clase !== C.ARCHIVO) return { estado: 'danado', motivo: 'inicio dañado' };
@@ -408,7 +468,7 @@ const CCB = (() => {
       if (msg) log(msg, 'av'); else $('estado').textContent = 'Leyendo la parte ' + p + ' (' + Math.round(100 * pos / tam) + ' %)…';
     });
     entradas = r.entradas; estados = new Map(); sel = new Set();
-    entradas.forEach((e, i) => { e.i = i; if (e.clase === CCB.C.ARCHIVO) sel.add(i); if (e.clase === CCB.C.ARCHIVO && !copia.partes.has(e.parte)) estados.set(i, { estado: 'perdido', motivo: 'falta la parte ' + e.parte }); });
+    entradas.forEach((e, i) => { e.i = i; if (e.clase === CCB.C.ARCHIVO) sel.add(i); if (e.clase === CCB.C.ARCHIVO) { const falta = e.receta ? e.receta.frags.map(f => f.parte).find(p => !copia.partes.has(p)) : (copia.partes.has(e.parte) ? undefined : e.parte); if (falta !== undefined) estados.set(i, { estado: 'perdido', motivo: 'falta la parte ' + falta }); } });
     $('origenLista').textContent = r.desdeIndice ? 'desde el índice' : 'leído de las partes';
     $('origenLista').className = 'ins ' + (r.desdeIndice ? 'info' : '');
     const arch = entradas.filter(e => e.clase === CCB.C.ARCHIVO);

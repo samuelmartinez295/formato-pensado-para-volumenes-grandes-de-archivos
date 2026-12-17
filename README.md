@@ -4,7 +4,7 @@
 
 - **corta los archivos en fragmentos según su contenido** y guarda una sola vez los fragmentos repetidos, aunque estén en archivos distintos, renombrados o desplazados;
 - **comprime según el tipo de archivo**: cada fragmento lleva una cabecera fija de 16 bytes con el tipo (16 bits), y las fotos, el vídeo o los `.zip` se guardan sin recomprimir;
-- **se reparte en partes independientes** (`.001.ccb`, `.002.ccb`…). Si una se daña o se pierde, se recupera todo lo demás;
+- **se reparte en partes independientes** (`.001.ccb`, `.002.ccb`…). Si una se daña o se pierde, se recupera todo lo demás. Gracias a la **receta** del índice, un daño dentro de una parte solo afecta a los archivos cuyos datos estaban en la zona dañada;
 - **se restaura con un navegador**, sin instalar nada y sin conexión, con `Restaurar_CCB.html`.
 
 > Estado: **experimental (v1)**. Funciona y tiene pruebas automáticas, pero no tiene otras implementaciones ni años de uso. No lo uses como única copia de datos importantes.
