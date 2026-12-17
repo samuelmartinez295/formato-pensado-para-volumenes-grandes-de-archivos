@@ -217,6 +217,8 @@ def todos() -> list[Formato]:
         _tar("tar.zst -19", ".tar.zst", ["zstd", "-19", f"-T{t}", "-q", "-c"], ["zstd", "-dqc"]),
         _tar("tar.zst -19 --long", ".tar.zst", ["zstd", "-19", "--long=27", f"-T{t}", "-q", "-c"],
              ["zstd", "-dqc", "--long=27"], notas="ventana de 128 MB: encuentra repeticiones lejanas"),
+        _tar("tar.zst -3 --long", ".tar.zst", ["zstd", "-3", "--long=31", f"-T{t}", "-q", "-c"],
+             ["zstd", "-dqc", "--long=31"], notas="ventana de 2 GB, rápido: rival para datos muy grandes"),
         _tar("tar.br -9", ".tar.br", ["brotli", "-q", "9", "-c"], ["brotli", "-dc"]),
         _tar("tar.lz4", ".tar.lz4", ["lz4", "-q", "-c"], ["lz4", "-dqc"]),
         _zip() if shutil.which("zip") or not ES_WINDOWS else _zip_bsdtar(),

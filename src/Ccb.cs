@@ -814,7 +814,12 @@ class Restaurador
     {
         public uint Id; public string Ruta, Destino; public FileStream S; public SHA256 Huella;
         public bool Saltar, Danado; public long Mtime; public uint Atributos; public long Esperado, Escrito;
+        public readonly Queue<Pendiente> Cola = new Queue<Pendiente>();   // fragmentos descomprimiéndose en paralelo
     }
+
+    // Un fragmento que se descomprime en otro hilo; se escribe y se suma a la huella en orden
+    class Pendiente { public long Desp; public Task<KeyValuePair<byte[], byte[]>> T; }
+    static readonly int MaxPendientes = Math.Max(2, Environment.ProcessorCount * 2);
     Actual a;
     readonly List<KeyValuePair<string, long>> fechasCarpetas = new List<KeyValuePair<string, long>>();
     readonly HashSet<string> vistos = new HashSet<string>();
@@ -980,13 +985,34 @@ class Restaurador
                 a.Danado = true; return;
             }
         }
-        byte[] raw;
-        try { raw = Descomprimir(origen, tam); }
-        catch (Exception ex) { Salida.Aviso(a.Ruta + ": fragmento ilegible (" + ex.Message + ")"); a.Danado = true; return; }
-        if (desp != a.Escrito) a.Danado = true;
-        a.Huella.TransformBlock(SHA256Hash(raw), 0, 32, null, 0);
-        if (a.S != null) { a.S.Position = desp; a.S.Write(raw, 0, raw.Length); }
-        a.Escrito = desp + raw.Length;
+        Pendiente p = new Pendiente(); p.Desp = desp;
+        Registro o = origen;
+        p.T = Task.Run(delegate ()
+        {
+            byte[] raw = Descomprimir(o, tam);
+            return new KeyValuePair<byte[], byte[]>(raw, SHA256Hash(raw));
+        });
+        a.Cola.Enqueue(p);
+        Vaciar(false);
+    }
+
+    // Escribe en orden los fragmentos ya pedidos: todos, o hasta que queden menos de MaxPendientes
+    void Vaciar(bool todo)
+    {
+        while (a.Cola.Count > 0 && (todo || a.Cola.Count >= MaxPendientes))
+        {
+            Pendiente p = a.Cola.Dequeue();
+            KeyValuePair<byte[], byte[]> kv;
+            try { kv = p.T.Result; }
+            catch (AggregateException ex)
+            {
+                Salida.Aviso(a.Ruta + ": fragmento ilegible (" + ex.InnerException.Message + ")"); a.Danado = true; continue;
+            }
+            if (p.Desp != a.Escrito) a.Danado = true;
+            a.Huella.TransformBlock(kv.Value, 0, 32, null, 0);
+            if (a.S != null) { a.S.Position = p.Desp; a.S.Write(kv.Key, 0, kv.Key.Length); }
+            a.Escrito = p.Desp + kv.Key.Length;
+        }
     }
 
     static byte[] SHA256Hash(byte[] b) { using (SHA256 s = Sha.Nuevo()) return s.ComputeHash(b); }
@@ -1018,6 +1044,7 @@ class Restaurador
 
     void Cerrar(byte[] fin)
     {
+        Vaciar(true);
         Actual x = a; a = null;
         if (x.Saltar) { if (x.S != null) x.S.Dispose(); x.Huella.Dispose(); return; }
         bool ok = !x.Danado && fin != null;

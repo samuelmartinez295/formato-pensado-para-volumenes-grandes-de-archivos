@@ -30,7 +30,8 @@ import medir as M        # noqa: E402
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--conjuntos", nargs="*", default=list(D.CONJUNTOS), choices=list(D.CONJUNTOS))
+    ap.add_argument("--conjuntos", nargs="*", default=[c for c in D.CONJUNTOS if c not in D.OPCIONALES],
+                    choices=list(D.CONJUNTOS), help="«grande» (12 GiB con escala 1) solo se mide si se pide")
     ap.add_argument("--formatos", nargs="*", help="filtra por nombre (p. ej. ccb zst xz)")
     ap.add_argument("--real", nargs="*", default=[], help="carpetas reales que medir (solo se leen)")
     ap.add_argument("--escala", type=float, default=1.0, help="tamaño de los datos sintéticos (1 = decenas de MB)")

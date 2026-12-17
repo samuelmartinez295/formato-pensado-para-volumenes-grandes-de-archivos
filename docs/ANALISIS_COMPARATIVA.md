@@ -27,7 +27,7 @@ Datos: [pruebas/resultados/RESULTADOS.md](../pruebas/resultados/RESULTADOS.md) (
 | 1 | ✓ **Hecho, con la receta** (en lugar de solo resincronizar). **Resincronizar con el índice tras un daño**: el `.ccbx` ya guarda la posición de cada archivo; al encontrar una cabecera dañada, seguir en la siguiente posición conocida en lugar de saltar a la parte siguiente | Punto 3: debería acercarse al 100 % de ZIP | Bajo (solo el lector, también en el HTML) | No |
 | 2 | **Agrupar archivos pequeños** en un solo fragmento comprimido (bloque sólido de hasta 4 MB) | Punto 1, y menos registros que escribir y verificar | Medio | Sí: nueva clase de registro (v1.1) |
 | 3 | **Método 2 = zstd**, con decodificador WebAssembly en el restaurador | Punto 2: igualaría a `tar.zst` en texto y archivos únicos | Medio-alto | Sí: método nuevo, ya previsto en la especificación |
-| 4 | **Extracción en paralelo** (descomprimir en varios hilos, escribir en orden) | Punto 4 | Medio | No |
+| 4 | ✓ **Hecho.** **Extracción en paralelo** (descomprimir en varios hilos, escribir en orden) | Punto 4 | Medio | No |
 | 5 | Repositorio entre copias, AES-GCM y paridad | Lo que ya prevé [COMPARATIVA.md](COMPARATIVA.md) | Alto | Sí (v2) |
 
 Cada mejora se puede comprobar con la comparativa: la 1 debe subir la columna «Tras daño» en `pequenos`; la 2 y la 3, el ratio en `pequenos` y `texto`; la 4, los MB/s de extracción. Las pruebas de regresión de `test_comparativa.py` evitan que empeore lo que ya funciona.
@@ -45,3 +45,28 @@ El índice `.ccbx` guarda ahora, para cada archivo, la lista de sus fragmentos (
 - Con datos grandes no cambia nada porque el 4 KB dañado ya solo afectaba a un archivo.
 - En «copias y versiones» se pierden 3 archivos porque comparten el fragmento dañado: es el precio de deduplicar. La paridad (mejora 5) lo resolvería.
 - El coste es de unos 20 bytes por archivo y 16 por fragmento, guardados dos veces. Solo se nota con miles de archivos pequeños.
+
+## Copias de más de 10 GB
+
+Medido con el conjunto `grande` (12 GiB: un vídeo de 3 GiB, 3 GiB de datos comprimibles, una copia de esa carpeta y una versión desplazada, con las repeticiones a más de 3 GB de distancia). Resultados completos en [pruebas/resultados/grande/RESULTADOS.md](../pruebas/resultados/grande/RESULTADOS.md). Se repite con `python pruebas/comparativa/comparar.py --conjuntos grande --repeticiones 1`.
+
+| Formato | Tamaño | Comprimir | Extraer | Memoria (c/x) | Tras daño |
+|---|---:|---:|---:|---:|---:|
+| **CCB normal** | **4,71 GB** | 132 s (93 MB/s) | 49 s (252 MB/s) | 196/199 MB | **75 %** |
+| **CCB rápido** | 4,75 GB | 56 s (221 MB/s) | 45 s (271 MB/s) | 221/184 MB | **75 %** |
+| tar.zst -3 | 7,68 GB | 34 s (364 MB/s) | 31 s (402 MB/s) | 104/8 MB | 50 % |
+| tar.zst -3 --long (ventana de 2 GB) | 7,68 GB | 296 s | 38 s | 2,2/2,1 GB | 50 % |
+| tar.gz -6 | 8,12 GB | 601 s | 141 s | 8/8 MB | 50 % |
+| tar.lz4 | 12,00 GB | 37 s | 34 s | 10/8 MB | 50 % |
+
+Qué se ve:
+- **Con datos grandes es donde CCB más destaca:** ocupa un 39 % menos que zstd porque encuentra repeticiones a cualquier distancia. `zstd --long` no las ve (su ventana máxima es de 2 GB), tarda 9 veces más y necesita 2 GB de memoria.
+- **La memoria no crece con el tamaño:** unos 200 MB para 12 GiB. Lo que crece es el índice de fragmentos repetidos: unos 150 bytes por fragmento único (≈1,25 MiB), es decir, unos 120 MB por cada TB distinto.
+- **La receta ocupa muy poco:** 16 bytes por fragmento, unos 130 KB por cada 10 GB.
+- **Extraer:** antes, CCB descomprimía en un solo hilo y extraía a ~100 MB/s (115 s). Ahora descomprime y calcula las huellas en varios hilos y escribe en orden: 45–49 s, 2,4 veces más rápido y con un resultado idéntico. Sigue por detrás de zstd (400 MB/s), porque Deflate se descomprime más despacio. El método zstd (mejora 3) cerraría esa diferencia. Con copias pequeñas no se nota, porque domina el arranque del programa.
+- **Comprimir:** `--nivel rapido` es 2,4 veces más rápido que `normal` y ocupa solo un 1 % más. Para copias grandes conviene usarlo.
+
+Recomendaciones para copias de más de 10 GB:
+- **Usa `--parte`.** Sin esa opción, CCB escribe una sola parte con todo, y FAT32 (muchos USB) no admite archivos de más de 4 GB. Con `--parte 4000`, cada parte cabe en cualquier disco o nube, y si una se daña solo afecta a esa.
+- **Restaurar desde el navegador:** Edge y Chrome escriben directamente en una carpeta, sin límite práctico. Firefox y Safari descargan cada archivo entero desde la memoria, así que no sirven para archivos de varios GB; para eso usa `ccb` o Edge/Chrome.
+- Los tamaños, posiciones y desplazamientos del formato son de 64 bits. Los únicos límites de 32 bits son el número de archivos y de partes (4.000 millones), y los fragmentos van de 256 KiB a 4 MiB.

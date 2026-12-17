@@ -38,6 +38,8 @@ class PruebasDatos(Base):
         """Los conjuntos sintéticos son idénticos byte a byte en cada ejecución."""
         for clave in D.CONJUNTOS:
             with self.subTest(clave):
+                if clave in D.OPCIONALES:
+                    continue
                 a = D.manifiesto(D.generar(clave, self.tmp / "a", ESCALA).ruta)
                 b = D.manifiesto(D.generar(clave, self.tmp / "b", ESCALA).ruta)
                 self.assertEqual(a, b)

@@ -74,6 +74,31 @@ def _base_unicos(d: Path, rnd: random.Random, escala: float) -> tuple[str, bytes
     return csv, binario
 
 
+def _escribir_flujo(ruta: Path, rnd: random.Random, total: int, comprimible: bool, bloque: int = 64 << 20) -> None:
+    """Escribe `total` bytes por bloques, sin tenerlos en memoria. Si es comprimible, cada byte toma solo
+    16 valores (4 bits de entropía: se comprime a la mitad) y no hay repeticiones que un compresor pueda ver."""
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    tabla = bytes(0x30 + (i & 15) for i in range(256))
+    with open(ruta, "wb") as fh:
+        quedan = total
+        while quedan > 0:
+            b = rnd.randbytes(min(bloque, quedan))
+            fh.write(b.translate(tabla) if comprimible else b)
+            quedan -= len(b)
+
+
+def _grande(d: Path, rnd: random.Random, escala: float) -> None:
+    """12 GiB con escala 1: vídeo, datos comprimibles, una copia de la carpeta y una versión desplazada."""
+    gib = max(1 << 20, int((1 << 30) * 3 * escala))
+    _escribir_flujo(d / "Vídeo" / "grabacion.mp4", rnd, gib, comprimible=False)
+    _escribir_flujo(d / "Datos" / "base.bin", rnd, gib, comprimible=True)
+    (d / "Datos (copia)").mkdir()
+    shutil.copyfile(d / "Datos" / "base.bin", d / "Datos (copia)" / "base.bin")
+    with open(d / "Datos" / "base_v2.bin", "wb") as sal, open(d / "Datos" / "base.bin", "rb") as ent:
+        sal.write(b"cabecera nueva\n".ljust(4096, b"#"))
+        shutil.copyfileobj(ent, sal, 64 << 20)
+
+
 def generar(clave: str, destino: Path, escala: float = 1.0) -> Conjunto:
     """Genera el conjunto `clave` dentro de `destino` (se borra antes) y lo devuelve."""
     info = CONJUNTOS[clave]
@@ -104,6 +129,8 @@ def generar(clave: str, destino: Path, escala: float = 1.0) -> Conjunto:
             _escribir(d / f"modulo{i % 25:02d}" / f"Clase{i}.cs", _codigo(rnd, i))
         (d / "vacia").mkdir()
         _escribir(d / "vacio.txt", b"")
+    elif clave == "grande":
+        _grande(d, rnd, escala)
     elif clave == "multimedia":
         # Datos ya comprimidos: CCB los guarda sin recomprimir; los demás intentan comprimirlos
         for k in range(1, 7):
@@ -121,7 +148,12 @@ CONJUNTOS: dict[str, tuple[str, str]] = {
     "versiones": ("Con copias y versiones", "lo anterior + una copia de la carpeta, versiones desplazadas y fotos repetidas"),
     "pequenos": ("Muchos archivos pequeños", "miles de archivos de código de pocos KB y una carpeta vacía"),
     "multimedia": ("Multimedia ya comprimida", "fotos, vídeo y .zip (bytes aleatorios con esas extensiones)"),
+    "grande": ("Grande (12 GiB)", "vídeo de 3 GiB, datos comprimibles de 3 GiB, una copia de la carpeta y una versión "
+               "desplazada: repeticiones a varios GB de distancia"),
 }
+
+# Conjuntos que no se miden si no se piden (ocupan mucho disco y tiempo)
+OPCIONALES = {"grande"}
 
 
 def manifiesto(raiz: Path) -> dict[str, str]:

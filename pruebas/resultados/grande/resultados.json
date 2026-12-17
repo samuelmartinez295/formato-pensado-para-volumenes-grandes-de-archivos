@@ -1,0 +1,190 @@
+{
+  "meta": {
+    "escala": 1.0,
+    "repeticiones": 1,
+    "entorno": {
+      "fecha": "2026-12-17 02:02",
+      "sistema": "Linux-6.18.44-fc-v2771-x86_64-with-glibc2.39",
+      "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+      "hilos": 4,
+      "python": "3.13.18",
+      "versiones": {
+        "tar": "tar (GNU tar) 1.35",
+        "gzip": "gzip 1.12",
+        "xz": "xz (XZ Utils) 5.4.5",
+        "zstd": "*** Zstandard CLI (64-bit) v1.5.5, by Yann Collet ***",
+        "bzip2": "bzip2, a block-sorting file compressor.  Version 1.0.8, 13-Jul-2019.",
+        "brotli": "brotli 1.1.0",
+        "lz4": "*** LZ4 command line interface 64-bits v1.9.4, by Yann Collet ***",
+        "zip": "Copyright (c) 1990-2008 Info-ZIP - Type 'zip \"-L\"' for software license.",
+        "7z": "7-Zip 23.01 (x64) : Copyright (c) 1999-2023 Igor Pavlov : 2023-06-20",
+        "dotnet": "8.0.134"
+      }
+    },
+    "nota": "Conjunto «grande» (12 GiB), 1 pasada. Las filas de CCB se midieron otra vez con la extracción en paralelo; el resto, justo antes en el mismo equipo. Se genera con `comparar.py --conjuntos grande --formatos \"CCB normal\" \"CCB rapido\" \"tar.zst -3\" tar.lz4 tar.gz --repeticiones 1`."
+  },
+  "resultados": [
+    {
+      "conjunto": "grande",
+      "formato": "CCB rapido",
+      "familia": "ccb",
+      "original": 12884905984,
+      "archivos": 4,
+      "tamano": 5104616709,
+      "ratio": 2.524167184047824,
+      "ahorro": 60.382972795154856,
+      "comprimir_s": 55.63941212000009,
+      "extraer_s": 45.30411692099915,
+      "comprimir_mbs": 220.8507142337862,
+      "extraer_mbs": 271.2337143151404,
+      "comprimir_mem_mb": 221.19140625,
+      "extraer_mem_mb": 183.76171875,
+      "tiempos_comprimir": [
+        55.63941212000009
+      ],
+      "tiempos_extraer": [
+        45.30411692099915
+      ],
+      "integro": true,
+      "diferencias": [],
+      "recuperado": 75.0,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "conjunto": "grande",
+      "formato": "CCB normal",
+      "familia": "ccb",
+      "original": 12884905984,
+      "archivos": 4,
+      "tamano": 5057795697,
+      "ratio": 2.5475338973542567,
+      "ahorro": 60.74635155832271,
+      "comprimir_s": 132.2680116829997,
+      "extraer_s": 48.84155809300046,
+      "comprimir_mbs": 92.90231061838337,
+      "extraer_mbs": 251.58910538546084,
+      "comprimir_mem_mb": 196.16015625,
+      "extraer_mem_mb": 199.1015625,
+      "tiempos_comprimir": [
+        132.2680116829997
+      ],
+      "tiempos_extraer": [
+        48.84155809300046
+      ],
+      "integro": true,
+      "diferencias": [],
+      "recuperado": 75.0,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "conjunto": "grande",
+      "formato": "tar.gz -6",
+      "familia": "tar",
+      "original": 12884905984,
+      "archivos": 4,
+      "tamano": 8721981221,
+      "ratio": 1.4772911862016953,
+      "ahorro": 32.308538131123086,
+      "comprimir_s": 601.468106739,
+      "extraer_s": 140.53665074600008,
+      "comprimir_mbs": 20.43001743329715,
+      "extraer_mbs": 87.4362939562208,
+      "comprimir_mem_mb": 7.5078125,
+      "extraer_mem_mb": 7.5625,
+      "tiempos_comprimir": [
+        601.468106739
+      ],
+      "tiempos_extraer": [
+        140.53665074600008
+      ],
+      "integro": true,
+      "diferencias": [],
+      "recuperado": 50.0,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "conjunto": "grande",
+      "formato": "tar.zst -3",
+      "familia": "tar",
+      "original": 12884905984,
+      "archivos": 4,
+      "tamano": 8249965981,
+      "ratio": 1.5618132260998956,
+      "ahorro": 35.97185737137312,
+      "comprimir_s": 33.72289778600043,
+      "extraer_s": 30.54283849400008,
+      "comprimir_mbs": 364.3816134730624,
+      "extraer_mbs": 402.3202987064837,
+      "comprimir_mem_mb": 104.39453125,
+      "extraer_mem_mb": 7.51171875,
+      "tiempos_comprimir": [
+        33.72289778600043
+      ],
+      "tiempos_extraer": [
+        30.54283849400008
+      ],
+      "integro": true,
+      "diferencias": [],
+      "recuperado": 50.0,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "conjunto": "grande",
+      "formato": "tar.zst -3 --long",
+      "familia": "tar",
+      "original": 12884905984,
+      "archivos": 4,
+      "tamano": 8244326363,
+      "ratio": 1.5628816008335888,
+      "ahorro": 36.015626553756,
+      "comprimir_s": 296.4117524500002,
+      "extraer_s": 37.58290466700009,
+      "comprimir_mbs": 41.45585930612783,
+      "extraer_mbs": 326.95726993766823,
+      "comprimir_mem_mb": 2202.33203125,
+      "extraer_mem_mb": 2052.5625,
+      "tiempos_comprimir": [
+        296.4117524500002
+      ],
+      "tiempos_extraer": [
+        37.58290466700009
+      ],
+      "integro": true,
+      "diferencias": [],
+      "recuperado": 50.0,
+      "ok": true,
+      "error": ""
+    },
+    {
+      "conjunto": "grande",
+      "formato": "tar.lz4",
+      "familia": "tar",
+      "original": 12884905984,
+      "archivos": 4,
+      "tamano": 12884922486,
+      "ratio": 0.9999987192782869,
+      "ahorro": -0.00012807233534317675,
+      "comprimir_s": 37.173063318000004,
+      "extraer_s": 33.90295832000038,
+      "comprimir_mbs": 330.56204706970925,
+      "extraer_mbs": 362.4463620627742,
+      "comprimir_mem_mb": 9.51171875,
+      "extraer_mem_mb": 7.578125,
+      "tiempos_comprimir": [
+        37.173063318000004
+      ],
+      "tiempos_extraer": [
+        33.90295832000038
+      ],
+      "integro": true,
+      "diferencias": [],
+      "recuperado": 50.0,
+      "ok": true,
+      "error": ""
+    }
+  ]
+}

@@ -89,7 +89,8 @@ La página tiene bloqueada cualquier conexión de red (política de seguridad `d
 - Solo comprime con Deflate. Con archivos únicos, zstd y xz ocupan menos.
 - Los repetidos se buscan dentro de cada copia, no entre copias distintas.
 - No cifra.
-- Extraer muchos archivos pequeños es 3–4 veces más lento que con `tar`.
+- Extraer muchos archivos pequeños es 3–4 veces más lento que con `tar`. Con archivos grandes, la extracción en paralelo llega a unos 270 MB/s (zstd: 400 MB/s).
+- Para copias de más de 4 GB usa `--parte` (por ejemplo, `--parte 4000`): sin ella se escribe una sola parte, que no cabe en un USB con FAT32. Ver [copias de más de 10 GB](docs/ANALISIS_COMPARATIVA.md#copias-de-más-de-10-gb).
 - `ccb.exe` compilado con `Compilar.ps1` es para Windows; con `dotnet build src/ccb.csproj` funciona también en Linux y macOS (sin conservar los atributos de Windows). El restaurador del navegador funciona en cualquier sistema.
 
 ## Licencia
