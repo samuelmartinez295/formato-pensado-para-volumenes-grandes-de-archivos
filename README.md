@@ -20,6 +20,8 @@
 
 CCB gana claramente cuando hay archivos repetidos o versiones, aunque estén desplazadas. Sin repeticiones queda al nivel de ZIP y por detrás de zstd y xz. Al extraer muchos archivos pequeños es más lento que `tar`.
 
+Medidas automáticas en Linux frente a 10 formatos (incluido `tar.zst --long`, que con copias y versiones ocupa un 14 % menos que CCB pero tarda 23 veces más), con integridad y recuperación tras daños: [docs/ANALISIS_COMPARATIVA.md](docs/ANALISIS_COMPARATIVA.md).
+
 Detalle: [docs/COMPARATIVA.md](docs/COMPARATIVA.md) (características frente a tar+zstd, xz, ZIP, 7z, WIM, restic, Borg, Kopia y ZPAQ) y [pruebas/RESULTADOS.md](pruebas/RESULTADOS.md) (medidas).
 
 ## Contenido
