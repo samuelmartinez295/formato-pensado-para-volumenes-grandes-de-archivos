@@ -5,9 +5,10 @@
 - **corta los archivos en fragmentos según su contenido** y guarda una sola vez los fragmentos repetidos, aunque estén en archivos distintos, renombrados o desplazados;
 - **comprime según el tipo de archivo**: cada fragmento lleva una cabecera fija de 16 bytes con el tipo (16 bits), y las fotos, el vídeo o los `.zip` se guardan sin recomprimir;
 - **se reparte en partes independientes** (`.001.ccb`, `.002.ccb`…). Si una se daña o se pierde, se recupera todo lo demás. Gracias a la **receta** del índice, un daño dentro de una parte solo afecta a los archivos cuyos datos estaban en la zona dañada;
+- **agrupa los archivos pequeños** en paquetes sólidos de hasta 256 KiB, que se comprimen juntos (versión 2 del formato);
 - **se restaura con un navegador**, sin instalar nada y sin conexión, con `Restaurar_CCB.html`.
 
-> Estado: **experimental (v1)**. Funciona y tiene pruebas automáticas, pero no tiene otras implementaciones ni años de uso. No lo uses como única copia de datos importantes.
+> Estado: **experimental (versiones 1 y 2)**. Funciona y tiene pruebas automáticas, pero no tiene otras implementaciones ni años de uso. No lo uses como única copia de datos importantes.
 
 ## Comparativa
 
@@ -28,7 +29,8 @@ Detalle: [docs/COMPARATIVA.md](docs/COMPARATIVA.md) (características frente a t
 
 | Ruta | Qué es |
 |---|---|
-| [docs/ESPECIFICACION.md](docs/ESPECIFICACION.md) | Especificación completa del formato v1 |
+| [docs/ESPECIFICACION.md](docs/ESPECIFICACION.md) | Especificación completa del formato (versiones 1 y 2) |
+| [docs/CCB_ESPECIFICACION_Y_LOGICA.txt](docs/CCB_ESPECIFICACION_Y_LOGICA.txt) | Especificación y lógica completas en texto plano: estructuras byte a byte, algoritmos y el porqué de cada decisión |
 | [docs/COMPARATIVA.md](docs/COMPARATIVA.md) | Comparativa con otros formatos y mejoras previstas |
 | [src/Ccb.cs](src/Ccb.cs) | `ccb.exe`: crear, extraer, verificar y listar (C# 5, .NET Framework 4.5+) |
 | [web/Restaurar_CCB.html](web/Restaurar_CCB.html) | Restaurador para el navegador, en un solo archivo y sin conexión |
@@ -60,8 +62,8 @@ python pruebas/comparativa/comparar.py --rapido     # o sin --rapido para la com
 ## Uso
 
 ```powershell
-# Crear una copia de dos carpetas, en partes de 4000 MB
-dist\ccb.exe crear D:\Copias\Trabajo --parte 4000 --excluir *.tmp -C C:\Users\Yo Documentos -C C:\Users\Yo Imágenes
+# Crear una copia de dos carpetas (partes de 4000 MB por defecto)
+dist\ccb.exe crear D:\Copias\Trabajo --excluir *.tmp -C C:\Users\Yo Documentos -C C:\Users\Yo Imágenes
 
 # Ver el contenido, comprobarla y restaurarla (vale cualquier parte o el índice .ccbx)
 dist\ccb.exe listar D:\Copias\Trabajo.ccbx
@@ -72,7 +74,7 @@ dist\ccb.exe extraer D:\Copias\Trabajo.ccbx D:\Restaurado --no-sobrescribir
 dist\ccb.exe extraer D:\Copias\Trabajo.ccbx D:\Restaurado --solo "Documentos/*.xlsx"
 ```
 
-Opciones de `crear`: `--nivel rapido|normal|maximo`, `--parte MB` (mínimo 8), `--hilos N`, `--desde "aaaa-MM-dd HH:mm:ss"` (solo archivos modificados después, para copias incrementales) y `--excluir patrón`, que se puede repetir.
+Opciones de `crear`: `--nivel rapido|normal|maximo`, `--parte MB` (por defecto 4000, mínimo 8; `0` = una sola parte sin límite), `--sin-solido` (no agrupar archivos pequeños en paquetes; la copia queda en versión 1), `--hilos N`, `--desde "aaaa-MM-dd HH:mm:ss"` (solo archivos modificados después, para copias incrementales) y `--excluir patrón`, que se puede repetir.
 
 La salida es una línea por evento (`A` archivo guardado, `D` carpeta, `X` restaurado, `PARTE`, `AVISO`, `ERROR` y `RESUMEN`), pensada para que otro programa pueda leerla. Código de salida: 0 correcto, 2 terminado con avisos, 1 error.
 
@@ -90,7 +92,7 @@ La página tiene bloqueada cualquier conexión de red (política de seguridad `d
 - Los repetidos se buscan dentro de cada copia, no entre copias distintas.
 - No cifra.
 - Extraer muchos archivos pequeños es 3–4 veces más lento que con `tar`. Con archivos grandes, la extracción en paralelo llega a unos 270 MB/s (zstd: 400 MB/s).
-- Para copias de más de 4 GB usa `--parte` (por ejemplo, `--parte 4000`): sin ella se escribe una sola parte, que no cabe en un USB con FAT32. Ver [copias de más de 10 GB](docs/ANALISIS_COMPARATIVA.md#copias-de-más-de-10-gb).
+- Las partes son de 4000 MB por defecto, así que cada una cabe en un USB con FAT32. Con `--parte 0` se escribe una sola parte sin límite. Ver [copias de más de 10 GB](docs/ANALISIS_COMPARATIVA.md#copias-de-más-de-10-gb).
 - `ccb.exe` compilado con `Compilar.ps1` es para Windows; con `dotnet build src/ccb.csproj` funciona también en Linux y macOS (sin conservar los atributos de Windows). El restaurador del navegador funciona en cualquier sistema.
 
 ## Licencia

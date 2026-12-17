@@ -1,0 +1,630 @@
+===============================================================================
+ FORMATO CCB (COPIA POR FRAGMENTOS) - ESPECIFICACIÓN COMPLETA Y LÓGICA
+ Versiones del formato 1 y 2 · Documento de referencia en texto plano
+===============================================================================
+
+Este documento reúne en un solo archivo de texto todo lo necesario para
+entender, leer y escribir copias CCB: la estructura binaria, la lógica que
+siguen el creador y el restaurador, el manejo de daños y el porqué de cada
+decisión. La especificación formal, con tablas, está en
+docs/ESPECIFICACION.md; si ambos documentos no coincidieran, manda ese.
+
+ÍNDICE
+  1. Qué es CCB y qué objetivos tiene
+  2. Archivos que forman una copia
+  3. Convenciones
+  4. Cabecera de cada parte
+  5. Registros: cabecera común
+  6. Clases de registro (campo a campo)
+  7. Huella de archivo
+  8. Tipo de archivo
+  9. Índice .ccbx y receta de reconstrucción
+ 10. Lógica de creación (ccb crear)
+ 11. Lógica de restauración (ccb extraer / verificar)
+ 12. Daños: qué pasa en cada caso
+ 13. Restaurador web (Restaurar_CCB.html)
+ 14. Compatibilidad entre versiones
+ 15. Límites
+ 16. Decisiones de diseño y por qué
+ 17. Medidas de referencia
+ 18. Hoja de ruta
+
+
+-------------------------------------------------------------------------------
+1. QUÉ ES CCB Y QUÉ OBJETIVOS TIENE
+-------------------------------------------------------------------------------
+
+CCB es un formato de copia de seguridad que:
+
+  a) Corta los archivos en fragmentos según su contenido y guarda una sola
+     vez los fragmentos repetidos, aunque estén en archivos distintos,
+     renombrados o desplazados, y a cualquier distancia (también a varios GB).
+  b) Comprime según el tipo de archivo: no pierde tiempo recomprimiendo
+     fotos, vídeo o .zip.
+  c) Junta los archivos pequeños en paquetes para comprimirlos juntos.
+  d) Se reparte en partes independientes. Si una parte se daña o se pierde,
+     se recupera todo lo demás.
+  e) Guarda una "receta" que permite rehacer cada archivo leyendo
+     directamente sus fragmentos, así un daño solo afecta a los archivos
+     cuyos datos estaban en la zona dañada.
+  f) Se restaura con un navegador, sin instalar nada y sin conexión.
+
+Estado: experimental. No usar como única copia de datos importantes.
+
+
+-------------------------------------------------------------------------------
+2. ARCHIVOS QUE FORMAN UNA COPIA
+-------------------------------------------------------------------------------
+
+  Nombre.001.ccb, Nombre.002.ccb, ...
+      Las partes con los datos. Cada una se puede leer por separado.
+      Por defecto, cada parte ocupa como máximo 4000 MB.
+
+  Nombre.ccbx
+      Índice: la lista de archivos y carpetas y la receta de cada archivo.
+      Es opcional: si se pierde, hay una copia dentro de la última parte, y
+      si también falta, la lista se reconstruye leyendo las partes.
+
+  Restaurar_CCB.html
+      Restaurador que funciona en el navegador sin conexión.
+
+
+-------------------------------------------------------------------------------
+3. CONVENCIONES
+-------------------------------------------------------------------------------
+
+  - Todos los números son little-endian.
+  - u16, u32 y u64 son enteros sin signo de 2, 4 y 8 bytes; i64, con signo.
+  - Rutas en UTF-8, relativas, con "/" como separador.
+  - Fechas: milisegundos desde 1970-01-01 00:00:00 UTC (i64).
+  - CRC-32: el de ZIP (IEEE 802.3, polinomio reflejado 0xEDB88320).
+  - Deflate: RFC 1951 sin cabecera (lo que .NET llama DeflateStream y los
+    navegadores "deflate-raw").
+  - KiB = 1024 bytes, MiB = 1024 KiB.
+
+
+-------------------------------------------------------------------------------
+4. CABECERA DE CADA PARTE (32 bytes)
+-------------------------------------------------------------------------------
+
+  Desp.  Tamaño  Campo
+  0      4       Firma "CCB1" (ASCII)
+  4      2       Versión del formato: 1, o 2 si la copia tiene registros
+                 PORCION (paquetes de archivos pequeños)
+  6      2       Tamaño de esta cabecera = 32
+  8      16      Identificador de la copia (igual en todas sus partes)
+  24     4       Número de esta parte (empieza en 1)
+  28     4       Total de partes (0 si la copia no se terminó)
+
+  Las partes se ordenan por su número, no por el nombre del archivo, así
+  que se pueden restaurar aunque se renombren. El identificador evita
+  mezclar partes de copias distintas.
+
+  La versión y el total de partes se escriben al terminar la copia (al
+  principio no se saben).
+
+
+-------------------------------------------------------------------------------
+5. REGISTROS: CABECERA COMÚN (16 bytes)
+-------------------------------------------------------------------------------
+
+Después de la cabecera, cada parte es una secuencia de registros. Ningún
+registro se reparte entre dos partes.
+
+  Desp.  Tamaño  Campo
+  0      2       Clase de registro (sección 6)
+  2      2       Tipo de archivo (sección 8)
+  4      1       Método: 0 = guardado tal cual, 1 = Deflate.
+                 Reservados: 2 = Zstandard, 3 = LZMA2.
+  5      3       Opciones (reservado, 0). El bit 0 queda para el cifrado.
+  8      4       Longitud del contenido en bytes
+  12     4       CRC-32 de los bytes 0-11 de esta cabecera seguidos del
+                 contenido
+
+  El contenido nunca pasa de 4 MiB + 64 bytes. Un lector debe rechazar una
+  longitud mayor o que se salga de la parte: es la señal de que la cabecera
+  no es fiable.
+
+
+-------------------------------------------------------------------------------
+6. CLASES DE REGISTRO
+-------------------------------------------------------------------------------
+
+Clase 1 · ARCHIVO (empieza un archivo)
+  4   Identificador del archivo dentro de la copia (desde 1)
+  8   Tamaño original en bytes
+  8   Fecha de modificación (i64, ms desde 1970 UTC)
+  4   Atributos de Windows (solo lectura, oculto, sistema, archivo)
+  2   Longitud de la ruta en bytes
+  n   Ruta (UTF-8)
+
+Clase 2 · DATOS (un fragmento)
+  4   Identificador del archivo (0 = paquete de archivos pequeños)
+  8   Posición del fragmento dentro del archivo original
+  4   Tamaño original del fragmento (sin comprimir)
+  n   Datos, con el método de la cabecera
+
+Clase 3 · REFERENCIA (fragmento repetido)
+  4   Identificador del archivo
+  8   Posición del fragmento dentro del archivo original
+  4   Tamaño original del fragmento
+  4   Parte donde está el registro DATOS original
+  8   Posición de ese registro dentro de su parte
+
+Clase 4 · FIN_ARCHIVO (termina un archivo)
+  4   Identificador del archivo
+  32  Huella del archivo (sección 7)
+
+Clase 5 · CARPETA (también las vacías)
+  8   Fecha de modificación
+  4   Atributos de Windows
+  2   Longitud de la ruta
+  n   Ruta (UTF-8)
+
+Clase 6 · RECETA (copia del índice dentro de la copia)
+  4   Número de este trozo (desde 0)
+  4   Total de trozos
+  n   Bytes del archivo .ccbx completo, cabecera incluida
+  Va al final de la última parte, justo antes de FIN_COPIA, en trozos de
+  4 MiB como máximo. Tipo 0 y método 0: su cabecera empieza por los bytes
+  06 00 00 00 00 00 00 00, así que se puede encontrar buscándolos desde el
+  final de la parte aunque haya daños antes, y confirmarla con el CRC.
+
+Clase 7 · PORCION (archivo pequeño dentro de un paquete; versión 2)
+  4   Identificador del archivo
+  8   Posición dentro del archivo original (siempre 0)
+  4   Tamaño del archivo
+  4   Parte donde está el paquete
+  8   Posición del registro DATOS del paquete
+  4   Desplazamiento del archivo dentro del paquete descomprimido
+
+Clase 255 · FIN_COPIA (último registro de la última parte; 48 bytes con
+la cabecera)
+  4   Número de archivos
+  4   Número de carpetas
+  8   Bytes originales
+  8   Bytes ocupados por los datos guardados
+  8   Bytes ahorrados por fragmentos repetidos
+
+Orden de los registros:
+  - Los de un archivo van siempre seguidos: ARCHIVO, luego sus DATOS,
+    REFERENCIA o PORCION en orden de posición, y por último FIN_ARCHIVO.
+  - Un paquete (DATOS con identificador 0) se escribe antes que los
+    registros de los archivos que contiene, nunca entre el ARCHIVO y el
+    FIN_ARCHIVO de otro archivo.
+  - Un restaurador debe ignorar las clases que no conozca (así funcionará
+    con versiones futuras) y los DATOS con identificador 0 al recorrer.
+
+
+-------------------------------------------------------------------------------
+7. HUELLA DE ARCHIVO
+-------------------------------------------------------------------------------
+
+  Huella = SHA-256( SHA-256(fragmento 1) || SHA-256(fragmento 2) || ... )
+
+  Se calcula sobre los fragmentos SIN comprimir, en orden. Un archivo
+  pequeño de un paquete es un único fragmento. El archivo de 0 bytes tiene
+  como huella el SHA-256 de la cadena vacía.
+
+  Por qué así: se puede comprobar fragmento a fragmento, en paralelo y sin
+  tener el archivo entero en memoria, y el SHA-256 de cada fragmento es el
+  mismo que se usa para la deduplicación (se calcula una sola vez).
+
+
+-------------------------------------------------------------------------------
+8. TIPO DE ARCHIVO (16 bits)
+-------------------------------------------------------------------------------
+
+  Byte alto = categoría; byte bajo = posición de la extensión en su lista
+  (desde 1; 0 = extensión no listada). Las categorías "ya comprimido" se
+  guardan tal cual. En el resto se intenta Deflate y, si no reduce al menos
+  un 3 %, también se guardan tal cual.
+
+  Cat.  Nombre                      ¿Comprime?  Extensiones (en orden)
+  0x00  Otro                        sí          (cualquier otra)
+  0x01  Texto                       sí          txt csv log json xml html htm
+                                                md ini cfg conf yml yaml ps1
+                                                bat cmd cs js ts py java c
+                                                cpp h sql css svg reg
+  0x02  Documento                   sí          doc xls ppt rtf pub vsd wpd
+  0x03  Documento Office/ODF        no          docx xlsx pptx odt ods odp epub
+  0x04  PDF                         sí          pdf
+  0x05  Imagen sin comprimir        sí          bmp tif tiff psd raw cr2 nef
+                                                arw dng ico
+  0x06  Imagen comprimida           no          jpg jpeg png gif webp heic
+                                                heif avif jxl
+  0x07  Audio sin comprimir         sí          wav aiff aif
+  0x08  Audio comprimido            no          mp3 aac m4a ogg opus flac wma
+  0x09  Vídeo                       no          mp4 mkv avi mov wmv webm m4v
+                                                mpg mpeg
+  0x0A  Archivo comprimido          no          zip 7z rar gz tgz xz zst bz2
+                                                cab ccb lz4 jar apk
+  0x0B  Programa                    sí          exe dll sys msi ocx
+  0x0C  Base de datos o correo      sí          db sqlite mdb accdb pst ost
+                                                dbf sdf
+  0x0D  Imagen de disco             sí          iso vhd vhdx vmdk img qcow2
+
+
+-------------------------------------------------------------------------------
+9. ÍNDICE .ccbx Y RECETA DE RECONSTRUCCIÓN
+-------------------------------------------------------------------------------
+
+Cabecera (40 bytes):
+  4   Firma "CCBX"
+  2   Versión = 1 (también con receta: ver más abajo)
+  2   Tamaño de la cabecera = 32
+  16  Identificador de la copia
+  4   Total de partes
+  4   Número de entradas
+  4   Longitud del cuerpo comprimido
+  4   CRC-32 del cuerpo comprimido
+  n   Cuerpo comprimido con Deflate
+
+Cuerpo, primera sección: una entrada por archivo o carpeta, en el orden en
+que se guardaron:
+  1   Clase (1 = archivo, 5 = carpeta)
+  2   Tipo de archivo
+  4   Parte donde está su registro ARCHIVO o CARPETA
+  8   Posición de ese registro
+  8   Tamaño original
+  8   Fecha de modificación
+  2   Longitud de la ruta
+  n   Ruta
+
+Cuerpo, segunda sección (opcional): la RECETA.
+  4   Firma "RCT1"
+  y luego, por cada entrada de clase archivo y en el mismo orden:
+  4   Atributos de Windows
+  4   Parte donde está su FIN_ARCHIVO
+  8   Posición de ese registro
+  4   Número de fragmentos (k)
+  20 x k  Fragmentos, en orden:
+          4  Parte del registro DATOS que tiene los bytes
+          8  Posición de ese registro
+          4  Desplazamiento dentro de sus bytes descomprimidos
+             (0 salvo en un paquete)
+          4  Tamaño original del fragmento
+  Para un fragmento repetido se anota directamente el DATOS original (no
+  la REFERENCIA ni el PORCION), así la reconstrucción no depende de los
+  registros intermedios.
+
+Por qué la versión del índice sigue siendo 1: los lectores antiguos leen
+el número de entradas indicado y no miran lo que viene detrás, así que la
+receta no les molesta. Si se hubiera puesto un 2 en la cabecera, la página
+web antigua rechazaría el índice entero.
+
+Coste de la receta: unos 20 bytes por archivo y 20 por fragmento antes de
+comprimir, guardados dos veces (en el .ccbx y en los registros RECETA).
+Para 10 GB de archivos grandes son unos 160 KB.
+
+
+-------------------------------------------------------------------------------
+10. LÓGICA DE CREACIÓN (ccb crear)
+-------------------------------------------------------------------------------
+
+Uso:
+  ccb crear <base> [--nivel rapido|normal|maximo] [--parte MB]
+            [--sin-solido] [--hilos N] [--desde "aaaa-MM-dd HH:mm:ss"]
+            [--excluir patrón]... -C <carpeta> <elemento> [-C ...]...
+
+  --parte MB      Tamaño máximo de cada parte. Por defecto 4000. 0 = una
+                  sola parte sin límite. Mínimo 8.
+  --nivel         rapido = Deflate más rápido (2,4 veces más rápido, un 1 %
+                  más grande); normal y maximo = Deflate óptimo.
+  --sin-solido    No juntar los archivos pequeños en paquetes (la copia
+                  queda en la versión 1).
+  --desde         Solo archivos modificados después de esa fecha (copias
+                  incrementales manuales).
+  --excluir       Patrón con * y ? que se compara con cada nombre.
+
+Paso a paso:
+
+  1. Recorrido. Se recorren las carpetas pedidas en orden alfabético (sin
+     distinguir mayúsculas), sin seguir enlaces ni puntos de unión. Cada
+     carpeta genera un registro CARPETA; cada archivo, los suyos.
+
+  2. Clasificación. La extensión da el tipo y decide si se intenta
+     comprimir (sección 8).
+
+  3. Archivos pequeños (comprimibles y de menos de 256 KiB). Se leen
+     enteros y sus bytes se añaden al lote actual. Si un archivo es igual
+     a otro ya visto (mismo SHA-256), no se vuelven a añadir sus bytes.
+     Cuando el lote llegaría a superar 256 KiB, se cierra: se comprime como
+     un registro DATOS con identificador 0 (el paquete) y detrás se escriben,
+     por cada archivo, ARCHIVO + PORCION + FIN_ARCHIVO.
+
+  4. Archivos grandes. Se leen en bloques de 4 MiB y se cortan por
+     contenido con un hash "gear":
+         h = (h << 1) + GEAR[byte]       (64 bits, para cada byte)
+         corte cuando (h & 0xFFFFF00000000000) == 0
+     El hash empieza a contar en el byte 256 KiB del bloque (mínimo de un
+     fragmento) y, si no aparece corte, se corta a los 4 MiB (máximo). El
+     tamaño medio sale de unos 1,25 MiB. La tabla GEAR se genera con
+     SplitMix64 a partir de 0x9E3779B97F4A7C15, así cualquier
+     implementación corta igual.
+     Por qué por contenido: si se inserta algo al principio de un archivo,
+     los cortes se recolocan solos y solo cambian los fragmentos de
+     alrededor; con cortes fijos cambiarían todos.
+
+  5. Compresión en paralelo. Cada fragmento (y cada paquete) se comprime
+     en una tarea aparte (tantos hilos como núcleos). Se intenta Deflate
+     solo si el tipo es comprimible, y se guarda tal cual si no ahorra al
+     menos un 3 %. Una cola acotada (2 x hilos) mantiene el orden y limita
+     la memoria.
+
+  6. Escritor (un solo hilo, recibe los bloques en orden):
+     - DATOS normal: si su SHA-256 ya se vio, escribe una REFERENCIA al
+       DATOS original; si no, escribe el DATOS y lo apunta.
+     - Paquete: lo escribe y recuerda su posición.
+     - PORCION: si el contenido ya se vio en un paquete, apunta a ese
+       paquete; si se vio como DATOS normal (por ejemplo, el final de un
+       archivo grande), escribe una REFERENCIA; si no, apunta al último
+       paquete con el desplazamiento del lote.
+     - Va sumando la huella de cada archivo y anotando su receta.
+     - Si el siguiente registro no cabe en la parte actual, abre otra.
+
+  7. Final. Construye el índice con la receta, lo escribe en registros
+     RECETA, escribe FIN_COPIA, anota en todas las partes la versión
+     (2 si hubo algún PORCION) y el total de partes, y guarda el .ccbx.
+     Si algo falla, borra las partes a medias.
+
+  Salida: una línea por evento ("A ruta" archivo, "D ruta" carpeta,
+  "PARTE ruta", "AVISO ...", "ERROR ...", "RESUMEN clave=valor ...").
+  Código de salida: 0 correcto, 2 con avisos, 1 error.
+
+
+-------------------------------------------------------------------------------
+11. LÓGICA DE RESTAURACIÓN (ccb extraer / verificar)
+-------------------------------------------------------------------------------
+
+Uso:
+  ccb extraer <cualquier parte o el .ccbx> <destino> [--no-sobrescribir]
+              [--solo patrón]
+  ccb verificar <cualquier parte o el .ccbx>
+  ccb listar <cualquier parte o el .ccbx>
+
+Paso a paso:
+
+  1. Abrir. A partir del nombre dado se buscan todas las partes de la
+     copia en la misma carpeta, se comprueba la firma, la versión (1 o 2)
+     y que todas tengan el mismo identificador. Se avisa de las que faltan.
+
+  2. Primera pasada: recorrer las partes en orden, registro a registro.
+     - CARPETA: se crea (si la ruta es segura).
+     - ARCHIVO: empieza un archivo; se abre el destino.
+     - DATOS / REFERENCIA / PORCION del archivo actual: se pide su
+       descompresión en otro hilo (para REFERENCIA, leyendo antes el DATOS
+       original; para PORCION, el paquete, que se descomprime una sola vez
+       y se reutiliza para todos sus archivos). Los resultados se escriben
+       y se suman a la huella en orden; como mucho hay 2 x núcleos
+       fragmentos en vuelo.
+     - FIN_ARCHIVO: se espera a que acaben los pendientes, se compara la
+       huella. Si coincide, se ajusta el tamaño, la fecha y los atributos.
+       Si no, el archivo se renombra a ".incompleto" y se apunta como
+       dañado.
+     - RECETA: se guardan sus trozos por si no hay .ccbx.
+     - FIN_COPIA: se guarda para el resumen.
+     - Registro con CRC mal: se ignora y el archivo actual queda dañado.
+       Si además la cabecera no es fiable, se salta a la parte siguiente.
+
+  3. Segunda pasada: la receta. Se toma del .ccbx; si no está o no tiene
+     receta, de los registros RECETA vistos; y si hubo daños y tampoco
+     aparecieron, se buscan desde el final de la última parte (y de la
+     penúltima) por su firma de 8 bytes, hasta 512 MB hacia atrás.
+     Con la receta, cada archivo dañado o que no apareció se rehace
+     leyendo directamente cada fragmento en su posición. Se comprueba el
+     CRC de cada registro, el tamaño total y, si su FIN_ARCHIVO es
+     legible, la huella. Si sale bien, se borra el ".incompleto".
+     También se crean las carpetas del índice que no aparecieron.
+
+  4. Archivos perdidos. Los que siguen sin aparecer se nombran (si hay
+     índice) o se cuentan (con FIN_COPIA).
+
+  5. Fechas de las carpetas. Se ponen al final, porque crear archivos
+     dentro de una carpeta cambia su fecha.
+
+  Seguridad de rutas: se rechazan las rutas absolutas, con unidad ("C:"),
+  vacías, con "." o ".." como componente, y con caracteres no válidos en
+  Windows (< > : " | ? * \ y de control). Nunca se escribe fuera del
+  destino.
+
+  "verificar" hace lo mismo sin escribir nada. "--solo" filtra por patrón
+  (si no lleva "/", se compara con el nombre del archivo).
+
+
+-------------------------------------------------------------------------------
+12. DAÑOS: QUÉ PASA EN CADA CASO
+-------------------------------------------------------------------------------
+
+  Daño dentro del contenido de un registro de datos
+      El CRC falla: se pierde el archivo (o, en un paquete, los archivos
+      pequeños de ese paquete; como mucho 256 KiB de ellos). Con
+      deduplicación, también los demás archivos que compartían ese
+      fragmento.
+
+  Daño en una cabecera de registro
+      Sin receta se perdía el resto de la parte. Con receta, los archivos
+      cuyos datos están fuera de la zona dañada se rehacen.
+
+  Parte perdida
+      Se pierden los archivos con algún fragmento en esa parte. El índice
+      (o su copia en la última parte) dice cuáles.
+
+  .ccbx perdido
+      Se usa la copia de los registros RECETA. Si también se perdió la
+      última parte, la lista se reconstruye leyendo los registros ARCHIVO
+      y CARPETA de las partes que queden.
+
+  Medido (4 KB dañados en mitad de la copia, 3.000 archivos pequeños):
+      sin receta 50 % recuperado; con receta 99,7 %; con receta y paquetes
+      de 256 KiB, un 98 % de media.
+
+
+-------------------------------------------------------------------------------
+13. RESTAURADOR WEB (Restaurar_CCB.html)
+-------------------------------------------------------------------------------
+
+  - Un solo archivo HTML, sin dependencias. La política de seguridad
+    "default-src 'none'" bloquea cualquier conexión: los archivos no salen
+    del equipo.
+  - Se arrastran las partes y el .ccbx en cualquier orden. Las partes se
+    reconocen por su cabecera, no por el nombre.
+  - Lista desde el índice (rápido) o, si no hay, leyendo las cabeceras de
+    los registros de las partes.
+  - Restaura cada archivo por separado. Si el índice trae receta, va
+    directamente a cada fragmento; si no, recorre los registros desde su
+    ARCHIVO. Usa DecompressionStream("deflate-raw") y crypto.subtle para
+    el SHA-256.
+  - Edge y Chrome escriben directamente en una carpeta (sin límite
+    práctico de tamaño). Firefox y Safari descargan cada archivo desde la
+    memoria: no sirven para archivos de varios GB.
+  - Los navegadores no permiten cambiar las fechas de modificación.
+
+
+-------------------------------------------------------------------------------
+14. COMPATIBILIDAD ENTRE VERSIONES
+-------------------------------------------------------------------------------
+
+  Copia nueva sin archivos pequeños (o con --sin-solido)  -> versión 1:
+      la leen el ccb y la página web anteriores.
+  Copia nueva con paquetes -> versión 2: los lectores anteriores la
+      rechazan con "versión no compatible" en lugar de restaurarla mal.
+  Copia antigua (versión 1) -> la leen los lectores nuevos.
+  Receta y registros RECETA -> los lectores anteriores los ignoran.
+
+
+-------------------------------------------------------------------------------
+15. LÍMITES
+-------------------------------------------------------------------------------
+
+  - Tamaños, posiciones y desplazamientos: 64 bits.
+  - Número de archivos y de partes: 32 bits (unos 4.000 millones).
+  - Rutas: hasta 65.535 bytes en UTF-8.
+  - Fragmentos: de 256 KiB a 4 MiB (el último de un archivo puede ser
+    menor). Paquetes: hasta 256 KiB sin comprimir.
+  - Memoria al crear: unos 200 MB más unos 150 bytes por fragmento
+    distinto (unos 120 MB por TB distinto) para la deduplicación.
+  - La deduplicación es dentro de una copia, no entre copias.
+  - Solo Deflate. Sin cifrado.
+
+
+-------------------------------------------------------------------------------
+16. DECISIONES DE DISEÑO Y POR QUÉ
+-------------------------------------------------------------------------------
+
+  Deflate y no zstd
+      Es lo único que traen a la vez .NET Framework (para compilar en
+      Windows sin descargar nada) y todos los navegadores (para restaurar
+      sin instalar nada). zstd comprimiría más y extraería más rápido,
+      pero haría falta una biblioteca en C# y un decodificador WebAssembly
+      en la página. Está reservado como método 2.
+
+  Corte por contenido con mínimo, máximo y media de ~1,25 MiB
+      Encuentra repeticiones aunque estén desplazadas y a cualquier
+      distancia. Fragmentos más pequeños deduplicarían algo más, pero el
+      índice y la receta crecerían y se comprimiría peor.
+
+  SHA-256 por fragmento
+      Sirve a la vez para deduplicar y para la huella del archivo.
+
+  Cabecera de 16 bytes con CRC en cada registro
+      Permite detectar el daño registro a registro y saber dónde termina
+      cada uno sin leer el anterior.
+
+  Partes independientes y de 4000 MB por defecto
+      Caben en FAT32 (máximo 4 GB por archivo), en casi cualquier nube y en
+      un disco cualquiera; un daño o una pérdida queda en una parte.
+
+  Receta en el índice y copia en la última parte
+      Un índice guardado dos veces cuesta muy poco y convierte "se pierde
+      el resto de la parte" en "se pierden solo los archivos dañados".
+
+  Paquetes de 256 KiB para archivos pequeños
+      Deflate solo mira 32 KiB atrás: paquetes mayores apenas comprimen más
+      y un daño se llevaría más archivos. Medido con 3.000 archivos:
+      paquetes de 32 KiB ocupan un 8 % más que de 256 KiB; de 4 MiB, un 1 %
+      menos pero recuperan el 61 % tras un daño frente al 98 %.
+
+  Versión 2 solo si hace falta
+      Así las copias sin archivos pequeños siguen siendo legibles por los
+      restauradores antiguos, y las que no lo serían lo dicen claramente.
+
+  Extracción en paralelo con escritura en orden
+      Descomprimir y calcular el SHA-256 es lo que más cuesta; se hace en
+      varios hilos y se escribe en orden para no complicar la escritura.
+      Con 12 GiB, de 115 s a 45 s.
+
+  Escritor de un solo hilo
+      La deduplicación y las posiciones dependen del orden de escritura;
+      un solo hilo lo hace determinista sin cerrojos.
+
+
+-------------------------------------------------------------------------------
+17. MEDIDAS DE REFERENCIA
+-------------------------------------------------------------------------------
+
+  Datos y método: pruebas/comparativa (Linux, 4 hilos, escala 1, mediana
+  de 3 pasadas). Tablas completas en pruebas/resultados/RESULTADOS.md y,
+  para 12 GiB, en pruebas/resultados/grande/RESULTADOS.md.
+
+  a) Cinco conjuntos de prueba, CCB normal frente a las alternativas
+     (tamaño final; «tras daño» = archivos recuperados tras corromper
+     4 KB en mitad de la copia).
+
+  Conjunto                 CCB normal   zip -6    tar.zst -3  tar.xz -6  zst -19 --long
+  Texto (30,3 MB)          4,3 MB       4,3 MB    4,0 MB      1,9 MB     2,5 MB
+  Archivos únicos (44,6)   33,9 MB      33,8 MB   33,6 MB     32,7 MB    33,0 MB
+  Copias/versiones (109,5) 37,7 MB      88,0 MB   87,3 MB     85,4 MB    33,0 MB
+  3001 archivos (4,1 MB)   1,1 MB       1,5 MB    563 KB      316 KB     306 KB
+  Multimedia (46,0 MB)     46,0 MB      46,0 MB   46,0 MB     46,0 MB    46,0 MB
+
+     Tras daño, CCB recupera el 67-100 % de los archivos; tar.* entre el
+     33 y el 87 %; zip, parecido a CCB. Comprimir con CCB normal cuesta
+     0,3-1 s en todos los conjuntos; zstd -19 --long, 3-36 s.
+
+  b) Efecto de los paquetes sólidos (3001 archivos pequeños, 4,1 MB):
+
+                       Antes (v1)    Ahora (v2)    Cambio
+     Tamaño            1,79 MB       1,10 MB       -38 %
+     Comprimir         2,07 s        0,32 s        6,5 veces más rápido
+     Extraer           0,86 s        0,94 s        +9 % (descomprime el
+                                                   paquete entero)
+     Memoria al crear  155 MB        73 MB         -53 %
+     Tras daño         99,7 %        100 %         igual o mejor
+
+     CCB pasa de ocupar un 12 % más que zip a un 31 % menos. Sigue lejos
+     de tar.xz porque cada archivo lleva sus metadatos sin comprimir
+     (siguiente mejora de la hoja de ruta). En los demás conjuntos no
+     cambia nada (diferencias de bytes por la versión de cabecera).
+
+  c) 12 GiB (conjunto opcional «grande»):
+
+     Formato         Tamaño     Comprimir   Extraer   Memoria   Tras daño
+     CCB normal      4,71 GB    132 s       49 s      ~200 MB   75 %
+     CCB rápido      4,75 GB    56 s        45 s      ~200 MB   75 %
+     tar.zst -3      7,68 GB    34 s        31 s      104 MB    50 %
+     tar.gz -6       8,12 GB    601 s       141 s     8 MB      50 %
+     tar.lz4         12,00 GB   37 s        34 s      10 MB     50 %
+
+     La extracción en paralelo bajó la de CCB de 115 s a 45-49 s.
+
+
+-------------------------------------------------------------------------------
+18. HOJA DE RUTA
+-------------------------------------------------------------------------------
+
+  Hecho: receta de reconstrucción, extracción en paralelo, paquetes de
+  archivos pequeños, partes de 4000 MB por defecto, comparativa
+  automática y CI.
+
+  Siguiente:
+  1. Metadatos compactos para archivos pequeños: hoy cada archivo pequeño
+     lleva unos 150 bytes de registros sin comprimir (ARCHIVO, PORCION y
+     FIN_ARCHIVO), que con miles de archivos de 1-2 KB pesan más que sus
+     datos. Guardarlos comprimidos dentro del paquete acercaría CCB a tar.
+  2. Método zstd (2) con decodificador WebAssembly en la página.
+  3. Repositorio entre copias (deduplicar entre una copia y la siguiente).
+  4. Cifrado AES-GCM (bit 0 de opciones), con WebCrypto en la página.
+  5. Paridad por parte (tipo PAR2) para reparar daños, no solo aislarlos.
+
+===============================================================================
