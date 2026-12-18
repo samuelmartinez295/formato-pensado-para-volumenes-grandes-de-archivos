@@ -4,7 +4,8 @@
 //
 //   ccb crear <base> [--nivel rapido|normal|maximo] [--parte MB (4000; 0 = sin partes)] [--sin-solido] [--hilos N] [--desde "aaaa-MM-dd HH:mm:ss"]
 //                    [--excluir patrón]... -C <carpeta> <elemento> [-C <carpeta> <elemento>]...
-//   ccb extraer <parte o índice> <destino> [--no-sobrescribir] [--solo patrón]
+//   ccb comprimir <carpeta o archivo>... [opciones de crear]          (crea <nombre>.ccbx junto al primero)
+//   ccb extraer <parte o índice> [<destino>] [--no-sobrescribir] [--solo patrón]   (sin destino: «extraer aquí»)
 //   ccb verificar <parte o índice>
 //   ccb listar <parte o índice>
 //
@@ -1321,31 +1322,93 @@ static class Programa
     static int Main(string[] args)
     {
         Console.OutputEncoding = new UTF8Encoding(false);
+        // --pausa (lo usa el menú del botón derecho): espera una tecla al terminar para que se pueda leer el resultado
+        List<string> lista = new List<string>(args);
+        bool pausa = lista.Remove("--pausa");
+        args = lista.ToArray();
+        int codigo;
         try
         {
-            if (args.Length == 0) return Ayuda();
-            switch (args[0].ToLowerInvariant())
+            if (args.Length == 0) codigo = Ayuda();
+            else switch (args[0].ToLowerInvariant())
             {
-                case "crear": return Crear(args);
-                case "extraer": return Extraer(args, false);
-                case "verificar": return Extraer(args, true);
-                case "listar": return Listar(args);
-                default: return Ayuda();
+                case "crear": codigo = Crear(args); break;
+                case "comprimir": codigo = Comprimir(args); break;
+                case "extraer": codigo = Extraer(args, false); break;
+                case "verificar": codigo = Extraer(args, true); break;
+                case "listar": codigo = Listar(args); break;
+                default: codigo = Ayuda(); break;
             }
         }
         catch (Exception ex)
         {
             Salida.Linea("ERROR " + ex.Message);
-            return 1;
+            codigo = 1;
         }
+        if (pausa)
+        {
+            Console.Error.WriteLine();
+            Console.Error.WriteLine(codigo == 0 ? "Terminado correctamente." : codigo == 2 ? "Terminado con avisos (ver arriba)." : "Ha habido un error (ver arriba).");
+            Console.Error.WriteLine("Pulsa Intro para cerrar esta ventana.");
+            try { Console.ReadLine(); } catch { }
+        }
+        return codigo;
+    }
+
+    // Nombre libre junto a 'ruta': "ruta", "ruta (2)", "ruta (3)"... comprobando las extensiones dadas
+    static string Libre(string ruta, params string[] extensiones)
+    {
+        for (int n = 1; ; n++)
+        {
+            string r = n == 1 ? ruta : ruta + " (" + n + ")";
+            bool ocupado = false;
+            foreach (string e in extensiones) if (File.Exists(r + e) || Directory.Exists(r + e)) ocupado = true;
+            if (!ocupado) return r;
+        }
+    }
+
+    // ccb comprimir <carpeta o archivo>... : como «Añadir al archivo» de WinRAR. Crea <nombre>.001.ccb y <nombre>.ccbx junto al primero.
+    static int Comprimir(string[] args)
+    {
+        List<string> opciones = new List<string>(), rutas = new List<string>();
+        for (int i = 1; i < args.Length; i++)
+        {
+            string a = args[i];
+            if (a == "--nivel" || a == "--parte" || a == "--hilos" || a == "--desde" || a == "--excluir")
+            {
+                if (i + 1 >= args.Length) throw new ArgumentException("Falta el valor de " + a);
+                opciones.Add(a); opciones.Add(args[++i]);
+            }
+            else if (a.StartsWith("--", StringComparison.Ordinal)) opciones.Add(a);
+            else rutas.Add(Path.GetFullPath(a).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        }
+        if (rutas.Count == 0) return Ayuda();
+        string primero = rutas[0];
+        string nombre = Path.GetFileName(primero);
+        if (File.Exists(primero) && Path.GetFileNameWithoutExtension(primero).Length > 0) nombre = Path.GetFileNameWithoutExtension(primero);
+        if (string.IsNullOrEmpty(nombre)) nombre = "Copia";
+        string carpeta = Path.GetDirectoryName(primero) ?? primero;
+        string base_ = Libre(Path.Combine(carpeta, nombre), ".ccbx", ".001.ccb");
+        List<string> c = new List<string>();
+        c.Add("crear"); c.Add(base_);
+        c.AddRange(opciones);
+        foreach (string r in rutas)
+        {
+            string padre = Path.GetDirectoryName(r);
+            if (padre == null) { c.Add("-C"); c.Add(r); c.Add("."); }
+            else { c.Add("-C"); c.Add(padre); c.Add(Path.GetFileName(r)); }
+        }
+        return Crear(c.ToArray());
     }
 
     static int Ayuda()
     {
         Console.Error.WriteLine("ccb crear <base> [--nivel rapido|normal|maximo] [--parte MB (4000; 0 = sin partes)] [--sin-solido] [--hilos N] [--desde \"aaaa-MM-dd HH:mm:ss\"] [--excluir patrón]... -C <carpeta> <elemento>...");
-        Console.Error.WriteLine("ccb extraer <archivo.001.ccb|archivo.ccbx> <destino> [--no-sobrescribir] [--solo patrón]");
+        Console.Error.WriteLine("ccb comprimir <carpeta o archivo>... [opciones de crear]   (crea <nombre>.ccbx junto al primero)");
+        Console.Error.WriteLine("ccb extraer <archivo.001.ccb|archivo.ccbx> [<destino>] [--no-sobrescribir] [--solo patrón]   (sin destino: carpeta junto a la copia)");
         Console.Error.WriteLine("ccb verificar <archivo.001.ccb|archivo.ccbx>");
         Console.Error.WriteLine("ccb listar <archivo.001.ccb|archivo.ccbx>");
+        Console.Error.WriteLine("Cualquier orden acepta --pausa: espera a que se pulse Intro antes de cerrar.");
         return 1;
     }
 
@@ -1388,12 +1451,24 @@ static class Programa
 
     static int Extraer(string[] args, bool soloVerificar)
     {
-        if (args.Length < (soloVerificar ? 2 : 3)) return Ayuda();
+        if (args.Length < 2) return Ayuda();
         Restaurador r = new Restaurador();
         using (r.L = new Lector(args[1]))
         {
             int i = 2;
-            if (!soloVerificar) { r.Destino = Path.GetFullPath(args[2]); Directory.CreateDirectory(r.Destino); i = 3; }
+            if (!soloVerificar)
+            {
+                string destino;
+                if (args.Length > 2 && !args[2].StartsWith("--", StringComparison.Ordinal)) { destino = args[2]; i = 3; }
+                else
+                {
+                    // Sin destino: «Extraer aquí», en una carpeta con el nombre de la copia junto a ella
+                    string b = Lector.BaseDe(Path.GetFullPath(args[1]));
+                    destino = Libre(b, "");
+                    Salida.Linea("DESTINO " + destino);
+                }
+                r.Destino = Path.GetFullPath(destino); Directory.CreateDirectory(r.Destino);
+            }
             for (; i < args.Length; i++)
             {
                 if (args[i] == "--no-sobrescribir") r.NoSobrescribir = true;

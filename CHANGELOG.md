@@ -7,6 +7,8 @@
 - **Receta de reconstrucción** (revisión 2 del índice, firma `RCT1`). El `.ccbx` guarda dónde está cada fragmento de cada archivo, y la última parte lleva una copia en registros RECETA (clase 6). Tras un daño, solo se pierden los archivos afectados: con muchos archivos pequeños se pasa de recuperar el 50 % al 99,7 %.
 
 ### Programa
+- **Instalación tan sencilla como WinRAR:** instalador de Windows (sin administrador) con «Comprimir con CCB» y «Extraer aquí con CCB» en el botón derecho, doble clic en las copias, PATH y menú Inicio. También versión portable con `Instalar.cmd`, instalación sin descargas desde el código y paquetes para Linux y macOS con `instalar.sh`. Se publican en Releases con GitHub Actions.
+- Órdenes nuevas: `ccb comprimir <carpeta>` (crea la copia junto a la carpeta) y `ccb extraer <copia>` sin destino («extraer aquí»). Opción `--pausa`.
 - Partes de 4000 MB por defecto (`--parte 0` = una sola parte).
 - Extracción en paralelo: con 12 GiB, de 115 s a 45 s.
 - Compilación multiplataforma con .NET 8 (`src/ccb.csproj`) para Linux y macOS.

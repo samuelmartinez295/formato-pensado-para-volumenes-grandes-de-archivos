@@ -12,10 +12,19 @@
 
 **Autoría:** idea original y diseño de Samuel ([samuelmartinez295](https://github.com/samuelmartinez295)), desarrollado con *vibe coding* junto a Claude, de Anthropic. Ver [AUTORES.md](AUTORES.md).
 
+## Instalar
+
+Tan sencillo como WinRAR. **[Instrucciones paso a paso](INSTALAR.md)**.
+
+- **Windows:** descarga `CCB-Instalador-X.Y.Z.exe` de [Releases](../../releases/latest), dale doble clic y pulsa **Siguiente**. Sin permisos de administrador. Después: botón derecho sobre una carpeta → **Comprimir con CCB**; doble clic en la copia `.ccbx` → se extrae al lado.
+- **Linux y macOS:** descarga `ccb-<sistema>.tar.gz` de [Releases](../../releases/latest) y ejecuta `sh ccb/instalar.sh`.
+- **Sin descargar nada (Windows):** descarga el código y dale doble clic a `instalador\Instalar.cmd`; compila e instala con lo que trae Windows.
+
 ## Documentación
 
 | Documento | Para qué |
 |---|---|
+| [INSTALAR.md](INSTALAR.md) | Instalar en Windows, Linux o macOS, paso a paso |
 | [docs/GUIA_DE_USO.md](docs/GUIA_DE_USO.md) | Instalar, crear, comprobar y restaurar copias, con todas las opciones |
 | [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md) | Cómo está organizado el código y cómo fluyen los datos |
 | [docs/ESPECIFICACION.md](docs/ESPECIFICACION.md) | Especificación formal del formato |
@@ -54,6 +63,8 @@ Detalle: [docs/COMPARATIVA.md](docs/COMPARATIVA.md) (características frente a t
 | [pruebas/Comparar.ps1](pruebas/Comparar.ps1) | Mide CCB frente a los formatos de `tar.exe` |
 | [pruebas/comparativa/](pruebas/comparativa/README.md) | Comparativa automática multiplataforma (Python): 13 formatos, integridad, memoria y recuperación tras daños, con pruebas e informe |
 | [.github/workflows/pruebas.yml](.github/workflows/pruebas.yml) | CI: pruebas en Windows y Linux y comparativa en cada cambio |
+| [instalador/](instalador/) | Instalador de Windows (Inno Setup), `Instalar.cmd` sin descargas e `instalar.sh` para Linux y macOS |
+| [.github/workflows/publicar.yml](.github/workflows/publicar.yml) | Compila y prueba los instaladores y, con una etiqueta `vX.Y.Z`, los publica en Releases |
 
 ## Compilar y probar
 
@@ -76,6 +87,10 @@ python pruebas/comparativa/comparar.py --rapido     # o sin --rapido para la com
 ## Uso
 
 ```powershell
+# Lo más sencillo: comprimir una carpeta (crea Fotos.ccbx y Fotos.001.ccb al lado) y extraerla al lado
+ccb comprimir D:\Fotos
+ccb extraer D:\Fotos.ccbx
+
 # Crear una copia de dos carpetas (partes de 4000 MB por defecto)
 dist\ccb.exe crear D:\Copias\Trabajo --excluir *.tmp -C C:\Users\Yo Documentos -C C:\Users\Yo Imágenes
 

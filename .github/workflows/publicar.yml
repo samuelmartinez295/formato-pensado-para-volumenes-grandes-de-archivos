@@ -1,0 +1,135 @@
+name: Instaladores y Releases
+
+# En cada cambio compila y prueba los instaladores (quedan como artefactos del trabajo).
+# Al subir una etiqueta vX.Y.Z, además los publica en la página de Releases.
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    name: Windows (instalador .exe y portable .zip)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Versión
+        shell: pwsh
+        run: |
+          $v = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.TrimStart('v') } else { '0.0.0-dev' }
+          "VERSION=$v" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+      - name: Compilar ccb.exe
+        run: powershell -ExecutionPolicy Bypass -File .\Compilar.ps1
+      - name: Compilar el instalador (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; }
+          & $iscc /Q "/DVersion=$env:VERSION" instalador\CCB.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC falló" }
+          Get-ChildItem salida
+      - name: Probar el instalador (instalar, usar y desinstalar sin ventanas)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $inst = (Get-ChildItem salida\CCB-Instalador-*.exe).FullName
+          Start-Process $inst -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', '/TASKS=menu,asociar,path' -Wait
+          $app = Join-Path $env:LOCALAPPDATA 'Programs\CCB'
+          if (-not (Test-Path "$app\ccb.exe")) { throw "No se instaló ccb.exe en $app" }
+          $orden = (Get-ItemProperty 'HKCU:\Software\Classes\Directory\shell\CCB.Comprimir\command').'(default)'
+          if ($orden -notlike '*comprimir*') { throw "Falta el menú del botón derecho" }
+          if ((Get-ItemProperty 'HKCU:\Software\Classes\.ccbx').'(default)' -ne 'CCB.Copia') { throw "Falta la asociación de .ccbx" }
+          if ([Environment]::GetEnvironmentVariable('Path', 'User') -notlike "*$app*") { throw "Falta el PATH" }
+          $t = Join-Path $env:RUNNER_TEMP 'prueba'; New-Item -ItemType Directory -Force "$t\Fotos" | Out-Null
+          Set-Content "$t\Fotos\nota.txt" 'hola'
+          & "$app\ccb.exe" comprimir "$t\Fotos"; if ($LASTEXITCODE -ne 0) { throw "comprimir falló" }
+          & "$app\ccb.exe" extraer "$t\Fotos.ccbx"; if ($LASTEXITCODE -ne 0) { throw "extraer falló" }
+          if ((Get-Content "$t\Fotos (2)\Fotos\nota.txt") -ne 'hola') { throw "La restauración no coincide" }
+          Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
+          Start-Sleep -Seconds 10
+          if (Test-Path "$app\ccb.exe") { throw "La desinstalación dejó ccb.exe" }
+          if (Test-Path 'HKCU:\Software\Classes\Directory\shell\CCB.Comprimir') { throw "La desinstalación dejó el menú" }
+          if ([Environment]::GetEnvironmentVariable('Path', 'User') -like "*$app*") { throw "La desinstalación dejó el PATH" }
+          Write-Host "Instalador correcto"
+      - name: Paquete portable y prueba de Instalar.ps1
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $p = Join-Path $env:RUNNER_TEMP 'CCB'; New-Item -ItemType Directory -Force $p | Out-Null
+          Copy-Item dist\ccb.exe, web\Restaurar_CCB.html, instalador\Instalar.cmd, instalador\Instalar.ps1, instalador\Desinstalar.ps1, LICENSE, AUTORES.md, README.md, docs\GUIA_DE_USO.md, INSTALAR.md $p
+          Compress-Archive -Path $p -DestinationPath "salida\CCB-Windows-portable-$env:VERSION.zip" -Force
+          $d = Join-Path $env:RUNNER_TEMP 'CCB-instalado'
+          powershell -ExecutionPolicy Bypass -File "$p\Instalar.ps1" -Silencioso -Destino $d
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path "$d\ccb.exe")) { throw "Instalar.ps1 falló" }
+          if (-not (Test-Path 'HKCU:\Software\Classes\CCB.Copia\shell\extraer\command')) { throw "Instalar.ps1 no creó el menú" }
+          powershell -ExecutionPolicy Bypass -File "$d\Desinstalar.ps1" -Silencioso -Destino $d
+          if ((Test-Path "$d\ccb.exe") -or (Test-Path 'HKCU:\Software\Classes\CCB.Copia')) { throw "Desinstalar.ps1 dejó restos" }
+          Write-Host "Instalar.ps1 y Desinstalar.ps1 correctos"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: salida/*
+
+  unix:
+    name: ${{ matrix.rid }} (binario único y instalar.sh)
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { rid: linux-x64, os: ubuntu-24.04, probar: true }
+          - { rid: linux-arm64, os: ubuntu-24.04, probar: false }
+          - { rid: osx-arm64, os: macos-latest, probar: true }
+          - { rid: osx-x64, os: macos-latest, probar: false }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Compilar
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then V="${GITHUB_REF_NAME#v}"; else V=0.0.0-dev; fi
+          echo "VERSION=$V" >> "$GITHUB_ENV"
+          dotnet publish src/ccb.csproj -c Release -r ${{ matrix.rid }} --self-contained \
+            -p:PublishSingleFile=true -p:InvariantGlobalization=true -p:EnableCompressionInSingleFile=true -o pub
+          mkdir -p paquete/ccb salida
+          cp pub/ccb instalador/instalar.sh web/Restaurar_CCB.html LICENSE AUTORES.md docs/GUIA_DE_USO.md INSTALAR.md paquete/ccb/
+          tar -C paquete -czf "salida/ccb-${{ matrix.rid }}-$V.tar.gz" ccb
+      - name: Probar el paquete
+        if: matrix.probar
+        run: |
+          set -e
+          mkdir -p t && tar -C t -xzf salida/ccb-*.tar.gz
+          PREFIX="$PWD/inst" sh t/ccb/instalar.sh
+          mkdir -p datos/Fotos && echo hola > datos/Fotos/nota.txt
+          ./inst/bin/ccb comprimir datos/Fotos
+          ./inst/bin/ccb extraer datos/Fotos.ccbx
+          test "$(cat 'datos/Fotos (2)/Fotos/nota.txt')" = hola
+          PREFIX="$PWD/inst" sh t/ccb/instalar.sh --desinstalar
+          test ! -e inst/bin/ccb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.rid }}
+          path: salida/*
+
+  publicar:
+    name: Publicar en Releases
+    if: github.ref_type == 'tag'
+    needs: [windows, unix]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artefactos
+          merge-multiple: true
+      - name: Crear la versión
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -la artefactos
+          gh release create "$GITHUB_REF_NAME" artefactos/* --title "CCB ${GITHUB_REF_NAME#v}" --notes-file instalador/NOTAS_VERSION.md

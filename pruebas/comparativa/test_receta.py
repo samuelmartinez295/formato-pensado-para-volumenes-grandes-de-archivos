@@ -127,6 +127,26 @@ class PruebasReceta(unittest.TestCase):
         r = subprocess.run(CCB, capture_output=True, text=True, encoding="utf-8", errors="replace")
         self.assertIn("4000", r.stdout + r.stderr)
 
+    def test_comprimir_y_extraer_aqui(self):
+        """«Comprimir con CCB» crea la copia junto a la carpeta; «Extraer aquí» restaura al lado sin pisar nada."""
+        base = self.tmp / "aqui"
+        shutil.rmtree(base, ignore_errors=True)
+        (base / "Fotos" / "sub").mkdir(parents=True)
+        (base / "Fotos" / "sub" / "nota.txt").write_text("hola", encoding="utf-8")
+        run = lambda *a: subprocess.run(CCB + list(a), capture_output=True, text=True, encoding="utf-8",
+                                        errors="replace", stdin=subprocess.DEVNULL)
+        r = run("comprimir", str(base / "Fotos"))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue((base / "Fotos.ccbx").exists() and (base / "Fotos.001.ccb").exists())
+        r = run("comprimir", str(base / "Fotos"))                      # ya existe: «Fotos (2)»
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue((base / "Fotos (2).ccbx").exists())
+        r = run("extraer", str(base / "Fotos.ccbx"), "--pausa")       # sin destino, con --pausa y sin consola
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("DESTINO", r.stdout)
+        self.assertEqual((base / "Fotos (2)" / "Fotos" / "sub" / "nota.txt").read_text(encoding="utf-8"), "hola")
+        self.assertEqual((base / "Fotos" / "sub" / "nota.txt").read_text(encoding="utf-8"), "hola")
+
     @unittest.skipUnless(_hay_playwright(), "falta Node con Playwright para probar la página web")
     def test_pagina_web_usa_la_receta(self):
         d = self._danada("d4")

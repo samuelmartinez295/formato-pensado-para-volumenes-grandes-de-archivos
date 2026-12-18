@@ -4,7 +4,9 @@ Esta guía explica cómo instalar `ccb`, crear copias, comprobarlas y restaurarl
 
 ## 1. Conseguir el programa
 
-### Windows (sin instalar nada)
+Lo más fácil es el instalador: ver [INSTALAR.md](../INSTALAR.md). Instala `ccb`, el menú del botón derecho («Comprimir con CCB», «Extraer aquí con CCB») y el doble clic en las copias. Si prefieres compilarlo tú:
+
+### Windows (compilar sin descargar nada)
 
 Windows 10 y 11 ya traen el compilador de C# de .NET Framework. Desde la carpeta del repositorio:
 
@@ -24,6 +26,16 @@ dotnet build src/ccb.csproj -c Release -o dist
 Si `dist/ccb` no se puede ejecutar directamente, usa `dotnet dist/ccb.dll`.
 
 ## 2. Crear una copia
+
+### La forma rápida: `comprimir`
+
+```text
+ccb comprimir <carpeta o archivo>... [opciones]
+```
+
+Como «Añadir al archivo» de WinRAR: `ccb comprimir D:\Fotos` crea `D:\Fotos.ccbx` y `D:\Fotos.001.ccb` junto a la carpeta. Si ya existen, usa `Fotos (2)`. Acepta varias rutas y las mismas opciones que `crear`. Es lo que ejecuta **Comprimir con CCB** del botón derecho.
+
+### Control total: `crear`
 
 ```text
 ccb crear <base> [opciones] -C <carpeta> <elemento> [-C <carpeta> <elemento>]...
@@ -62,12 +74,14 @@ Las tres órdenes aceptan cualquier parte (`.001.ccb`, `.002.ccb`…) o el índi
 ```text
 ccb listar    copia/Trabajo.ccbx
 ccb verificar copia/Trabajo.001.ccb
-ccb extraer   copia/Trabajo.ccbx destino [--no-sobrescribir] [--solo patrón]
+ccb extraer   copia/Trabajo.ccbx [destino] [--no-sobrescribir] [--solo patrón]
 ```
+
+Todas las órdenes aceptan `--pausa`, que espera a que se pulse Intro antes de cerrar. La usa el menú del botón derecho para que se pueda leer el resultado.
 
 - `listar` muestra tamaño, fecha, tipo y ruta de cada archivo. Sin índice, recorre las partes.
 - `verificar` descomprime todo y comprueba la huella SHA-256 de cada archivo, sin escribir nada.
-- `extraer` restaura en `destino`, con las fechas originales. `--no-sobrescribir` respeta los archivos que ya existen. `--solo patrón` restaura solo lo que coincide, por ejemplo `--solo "Fotos/*"`.
+- `extraer` restaura en `destino`, con las fechas originales. Sin `destino` hace «Extraer aquí»: crea una carpeta con el nombre de la copia junto a ella (por ejemplo `Fotos (2)` si `Fotos` ya existe) y la indica con una línea `DESTINO`. `--no-sobrescribir` respeta los archivos que ya existen. `--solo patrón` restaura solo lo que coincide, por ejemplo `--solo "Fotos/*"`.
 
 ## 4. Restaurar desde el navegador
 
@@ -86,6 +100,7 @@ Cada línea empieza por una palabra clave, para que otro programa la pueda leer:
 | `A ruta` | Archivo guardado |
 | `D ruta` | Carpeta guardada |
 | `X ruta` | Archivo restaurado |
+| `DESTINO ruta` | Carpeta donde se restaura, cuando `extraer` no la recibe |
 | `PARTE ruta` | Se empezó una parte nueva |
 | `AVISO texto` | Problema que no detiene el trabajo (archivo ilegible, zona dañada…) |
 | `ERROR texto` | Error que detiene el trabajo |

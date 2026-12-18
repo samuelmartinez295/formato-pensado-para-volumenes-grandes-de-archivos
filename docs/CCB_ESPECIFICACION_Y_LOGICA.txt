@@ -308,6 +308,11 @@ Uso:
   ccb crear <base> [--nivel rapido|normal|maximo] [--parte MB]
             [--sin-solido] [--hilos N] [--desde "aaaa-MM-dd HH:mm:ss"]
             [--excluir patrón]... -C <carpeta> <elemento> [-C ...]...
+  ccb comprimir <carpeta o archivo>... [mismas opciones]
+
+  comprimir es el atajo del menú del botón derecho («Comprimir con CCB»):
+  crea <nombre>.ccbx y <nombre>.001.ccb junto al primer elemento (o
+  «<nombre> (2)» si ya existen) y llama a crear con -C <padre> <nombre>.
 
   --parte MB      Tamaño máximo de cada parte. Por defecto 4000. 0 = una
                   sola parte sin límite. Mínimo 8.
@@ -380,8 +385,11 @@ Paso a paso:
 -------------------------------------------------------------------------------
 
 Uso:
-  ccb extraer <cualquier parte o el .ccbx> <destino> [--no-sobrescribir]
+  ccb extraer <cualquier parte o el .ccbx> [<destino>] [--no-sobrescribir]
               [--solo patrón]
+  Sin destino («Extraer aquí»): carpeta con el nombre de la copia junto a
+  ella, o «<nombre> (2)» si ya existe; se indica con una línea DESTINO.
+  Todas las órdenes aceptan --pausa (espera Intro al terminar).
   ccb verificar <cualquier parte o el .ccbx>
   ccb listar <cualquier parte o el .ccbx>
 
