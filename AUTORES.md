@@ -10,7 +10,7 @@ CCB se publica con la [licencia MIT](LICENSE). Puedes usarlo, copiarlo, modifica
 
 Si usas o adaptas el formato en otro proyecto, basta con una línea como esta en tu README o en tu documentación:
 
-> Basado en el formato CCB, idea original de Samuel (samuelmartinez295), desarrollado con Claude: https://github.com/samuelmartinez295/formato-ccb-publico
+> Basado en el formato CCB, idea original de Samuel (samuelmartinez295), desarrollado con Claude: https://github.com/samuelmartinez295/formato-pensado-para-volumenes-grandes-de-archivos
 
 ## Contribuciones
 

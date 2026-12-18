@@ -7,7 +7,7 @@
 | Linux x64 / ARM64 | `ccb-linux-*.tar.gz` | `tar -xzf ccb-*.tar.gz && sh ccb/instalar.sh` |
 | macOS Apple Silicon / Intel | `ccb-osx-*.tar.gz` | `tar -xzf ccb-*.tar.gz && sh ccb/instalar.sh` |
 
-Instrucciones paso a paso: [INSTALAR.md](https://github.com/samuelmartinez295/formato-ccb-publico/blob/main/INSTALAR.md). Cambios: [CHANGELOG.md](https://github.com/samuelmartinez295/formato-ccb-publico/blob/main/CHANGELOG.md).
+Instrucciones paso a paso: [INSTALAR.md](https://github.com/samuelmartinez295/formato-pensado-para-volumenes-grandes-de-archivos/blob/main/INSTALAR.md). Cambios: [CHANGELOG.md](https://github.com/samuelmartinez295/formato-pensado-para-volumenes-grandes-de-archivos/blob/main/CHANGELOG.md).
 
 CCB es un formato experimental: no lo uses como única copia de datos importantes.
 

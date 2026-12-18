@@ -6,3 +6,7 @@
 *.cmd text eol=crlf
 *.iss text eol=crlf
 *.sh  text eol=lf
+
+# Las pruebas se quedan en el repositorio (git clone, o abriendo cada archivo a mano), pero no van
+# en los ZIP de «Code → Download ZIP» ni en el código fuente adjunto a cada versión de Releases.
+pruebas/ export-ignore

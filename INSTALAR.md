@@ -61,6 +61,12 @@ Con el SDK de .NET 8 instalado también puedes instalar desde el código: `sh in
 
 Para **restaurar** una copia en cualquier equipo basta con abrir `Restaurar_CCB.html` (va en todos los paquetes) en Edge, Chrome, Firefox o Safari, y arrastrar las partes `.ccb` y el `.ccbx`. Funciona sin conexión.
 
+## Qué se instala (y qué no)
+
+Los instaladores solo copian lo necesario para usar CCB: `ccb`, el restaurador `Restaurar_CCB.html`, la licencia y la guía de uso. **Las pruebas no se instalan ni se ejecutan en tu equipo.** Son las pruebas estándar del proyecto: se quedan en la carpeta [`pruebas/`](pruebas/) del repositorio y se ejecutan automáticamente en GitHub Actions con cada cambio.
+
+Tampoco van en los ZIP de **Code → Download ZIP** ni en el código fuente adjunto a cada versión. Si quieres alguna, ábrela en GitHub y descárgala a mano, o clona el repositorio con `git clone` (ver [CONTRIBUIR.md](CONTRIBUIR.md)).
+
 ## ¿Y después?
 
 - [Guía de uso](docs/GUIA_DE_USO.md): todas las órdenes y opciones.

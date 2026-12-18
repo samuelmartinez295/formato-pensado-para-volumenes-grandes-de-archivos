@@ -18,6 +18,14 @@ Gracias por tu interés en CCB. Cualquier ayuda es bienvenida: probar el formato
 
 ## Probar los cambios
 
+Las pruebas están en `pruebas/` y no se instalan con CCB ni van en los ZIP de descarga (`export-ignore` en `.gitattributes`). Para tenerlas, clona el repositorio:
+
+```bash
+git clone https://github.com/samuelmartinez295/formato-pensado-para-volumenes-grandes-de-archivos.git
+```
+
+Después:
+
 ```bash
 dotnet build src/ccb.csproj -c Release -o dist
 python -m unittest discover -s pruebas/comparativa -v
