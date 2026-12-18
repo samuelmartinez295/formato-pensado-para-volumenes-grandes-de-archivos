@@ -1,4 +1,5 @@
-# Formato CCB (experimental)
+# Formato CCB (experimental)(vibecodeado con claude code)
+**(pls realizar pruebas pensado para compresion de copias de seguridad, peliculas y demas archivos de volumenes grandes )**
 
 **CCB** (Copia por fragmentos) es un formato de copia de seguridad que:
 
