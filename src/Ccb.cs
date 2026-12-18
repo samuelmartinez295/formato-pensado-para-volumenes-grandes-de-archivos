@@ -1,5 +1,6 @@
 // ccb.exe - Formato CCB, versiones 1 y 2 (Copia por fragmentos). Especificación: docs/ESPECIFICACION.md
 // Se compila con Compilar.ps1 (csc.exe de Windows, C# 5, .NET Framework 4.5+).
+// Idea original y diseño: Samuel (samuelmartinez295), desarrollado con Claude (Anthropic). Licencia MIT.
 //
 //   ccb crear <base> [--nivel rapido|normal|maximo] [--parte MB (4000; 0 = sin partes)] [--sin-solido] [--hilos N] [--desde "aaaa-MM-dd HH:mm:ss"]
 //                    [--excluir patrón]... -C <carpeta> <elemento> [-C <carpeta> <elemento>]...

@@ -10,6 +10,20 @@
 
 > Estado: **experimental (versiones 1 y 2)**. Funciona y tiene pruebas automáticas, pero no tiene otras implementaciones ni años de uso. No lo uses como única copia de datos importantes.
 
+**Autoría:** idea original y diseño de Samuel ([samuelmartinez295](https://github.com/samuelmartinez295)), desarrollado con *vibe coding* junto a Claude, de Anthropic. Ver [AUTORES.md](AUTORES.md).
+
+## Documentación
+
+| Documento | Para qué |
+|---|---|
+| [docs/GUIA_DE_USO.md](docs/GUIA_DE_USO.md) | Instalar, crear, comprobar y restaurar copias, con todas las opciones |
+| [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md) | Cómo está organizado el código y cómo fluyen los datos |
+| [docs/ESPECIFICACION.md](docs/ESPECIFICACION.md) | Especificación formal del formato |
+| [docs/CCB_ESPECIFICACION_Y_LOGICA.txt](docs/CCB_ESPECIFICACION_Y_LOGICA.txt) | Especificación y lógica completas en texto plano |
+| [docs/ANALISIS_COMPARATIVA.md](docs/ANALISIS_COMPARATIVA.md) | Medidas frente a otros formatos y mejoras |
+| [docs/README.md](docs/README.md) | Índice de toda la documentación y orden de lectura |
+| [CHANGELOG.md](CHANGELOG.md) · [CONTRIBUIR.md](CONTRIBUIR.md) | Cambios y cómo colaborar |
+
 ## Comparativa
 
 | Conjunto | CCB | tar.zst -19 | tar.xz -6 | ZIP |
@@ -86,15 +100,15 @@ La salida es una línea por evento (`A` archivo guardado, `D` carpeta, `X` resta
 
 La página tiene bloqueada cualquier conexión de red (política de seguridad `default-src 'none'`), así que los archivos no salen del equipo. Firefox y Safari no pueden escribir en una carpeta: en ellos los archivos se descargan uno a uno. Desde el navegador no se conservan las fechas de modificación.
 
-## Limitaciones de la v1
+## Limitaciones
 
 - Solo comprime con Deflate. Con archivos únicos, zstd y xz ocupan menos.
 - Los repetidos se buscan dentro de cada copia, no entre copias distintas.
 - No cifra.
-- Extraer muchos archivos pequeños es 3–4 veces más lento que con `tar`. Con archivos grandes, la extracción en paralelo llega a unos 270 MB/s (zstd: 400 MB/s).
+- Con muchos archivos pequeños ocupa menos que ZIP, pero 2–3,5 veces más que `tar.xz`, y extraerlos es más lento que con `tar`. Con archivos grandes, la extracción en paralelo llega a unos 270 MB/s (zstd: 400 MB/s).
 - Las partes son de 4000 MB por defecto, así que cada una cabe en un USB con FAT32. Con `--parte 0` se escribe una sola parte sin límite. Ver [copias de más de 10 GB](docs/ANALISIS_COMPARATIVA.md#copias-de-más-de-10-gb).
 - `ccb.exe` compilado con `Compilar.ps1` es para Windows; con `dotnet build src/ccb.csproj` funciona también en Linux y macOS (sin conservar los atributos de Windows). El restaurador del navegador funciona en cualquier sistema.
 
 ## Licencia
 
-[MIT](LICENSE)
+[MIT](LICENSE): puedes usar, copiar, modificar y distribuir CCB libremente, también con fines comerciales, siempre que conserves el aviso de copyright y autoría del archivo `LICENSE`. Si lo usas en otro proyecto, menciona que la idea original es de Samuel (samuelmartinez295) y que se desarrolló con Claude ([AUTORES.md](AUTORES.md)).

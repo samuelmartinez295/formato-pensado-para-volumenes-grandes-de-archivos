@@ -1,6 +1,8 @@
 ===============================================================================
  FORMATO CCB (COPIA POR FRAGMENTOS) - ESPECIFICACIÓN COMPLETA Y LÓGICA
  Versiones del formato 1 y 2 · Documento de referencia en texto plano
+ Idea original y diseño: Samuel (samuelmartinez295)
+ Desarrollado con Claude (Anthropic) · Licencia MIT
 ===============================================================================
 
 Este documento reúne en un solo archivo de texto todo lo necesario para

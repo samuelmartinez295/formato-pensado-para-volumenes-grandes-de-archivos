@@ -1,5 +1,7 @@
 # Formato CCB (Copia por fragmentos), versiones 1 y 2
 
+*Idea original y diseño: Samuel (samuelmartinez295), desarrollado con Claude (Anthropic). Licencia MIT.*
+
 Especificación completa del formato. Con este documento se puede escribir un restaurador en cualquier lenguaje sin depender de `ccb.exe`.
 
 **Versiones.** La versión 2 solo añade los paquetes de archivos pequeños (registro PORCION, sección 4). Una copia se marca como versión 2 únicamente si los usa; si no, sigue siendo versión 1 y la leen los restauradores antiguos. La receta del índice (sección 8.1) y los registros RECETA son compatibles con la versión 1.
