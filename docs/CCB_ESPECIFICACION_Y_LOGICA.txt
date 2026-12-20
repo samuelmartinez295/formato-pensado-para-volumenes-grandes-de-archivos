@@ -439,7 +439,9 @@ Paso a paso:
   destino.
 
   "verificar" hace lo mismo sin escribir nada. "--solo" filtra por patrón
-  (si no lleva "/", se compara con el nombre del archivo).
+  (si no lleva "/", se compara con el nombre del archivo). Con el índice,
+  lee solo los registros de esos archivos; si alguno falla, recorre la
+  copia completa para los que falten.
 
 
 -------------------------------------------------------------------------------

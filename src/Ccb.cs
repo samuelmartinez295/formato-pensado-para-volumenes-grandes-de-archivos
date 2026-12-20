@@ -963,6 +963,12 @@ class Restaurador
 
     public int Ejecutar()
     {
+        if (Solo != null && SoloConIndice())
+        {
+            FecharCarpetas();
+            Salida.Linea(string.Format("RESUMEN restaurados={0} carpetas={1} danados=0 omitidos={2}", restaurados, carpetas, omitidos));
+            return Salida.Avisos > 0 ? 2 : 0;
+        }
         Registro fin = null;
         foreach (Registro r in L.Todos(delegate (string m) { Salida.Aviso(m); if (a != null) a.Danado = true; }))
         {
@@ -1033,10 +1039,7 @@ class Restaurador
             int faltan = (int)F.L32(fin.Datos, 0) - vistos.Count;
             if (faltan > 0) { danados += faltan; Salida.Aviso(faltan + " archivos perdidos (estaban en partes que faltan o están dañadas; sin el índice .ccbx no se conocen sus nombres)"); }
         }
-        // Al final: crear archivos dentro de una carpeta cambia su fecha
-        if (Destino != null)
-            for (int i = fechasCarpetas.Count - 1; i >= 0; i--)
-                try { Directory.SetLastWriteTimeUtc(fechasCarpetas[i].Key, F.DeMs(fechasCarpetas[i].Value)); } catch { }
+        FecharCarpetas();
         Salida.Linea(string.Format("RESUMEN {0}={1} carpetas={2} danados={3} omitidos={4}{5}",
             Destino == null ? "correctos" : "restaurados", restaurados, carpetas, danados, omitidos,
             fin != null ? " | copia: " + Lector.ResumenFin(fin) : ""));
@@ -1046,13 +1049,74 @@ class Restaurador
 
     readonly HashSet<string> carpetasVistas = new HashSet<string>();
 
+    readonly HashSet<string> hechos = new HashSet<string>();     // ya restaurados por SoloConIndice: la lectura completa los salta
+    bool directo;
+
+    // --solo con índice: va directamente a los archivos pedidos en lugar de leer todas las partes.
+    // Devuelve false si no hay índice o falla algún archivo; entonces se recorre la copia, solo para los que falten.
+    bool SoloConIndice()
+    {
+        List<EntradaIndice> ind = L.LeerIndice() ?? IndiceDeReceta(true);
+        if (ind == null) return false;
+        bool todo = true;
+        directo = true;
+        foreach (EntradaIndice e in ind)
+        {
+            if (!Solo.IsMatch(e.Ruta)) continue;
+            string seg = RutaSegura(e.Ruta);
+            if (seg == null) { todo = false; continue; }
+            if (e.Clase == F.ARCHIVO)
+            {
+                int antes = danados;
+                if (e.Fragmentos != null ? Reconstruir(e) : PorPosicion(e)) { hechos.Add(e.Ruta); vistos.Add(e.Ruta); }
+                else { todo = false; danados = antes; fallidos.Remove(e.Ruta); vistos.Remove(e.Ruta); }
+                continue;
+            }
+            hechos.Add(e.Ruta); carpetasVistas.Add(e.Ruta);
+            carpetas++;
+            if (Destino == null) continue;
+            string full = Path.Combine(Destino, seg);
+            Directory.CreateDirectory(full);
+            fechasCarpetas.Add(new KeyValuePair<string, long>(full, e.Mtime));
+        }
+        directo = false;
+        return todo;
+    }
+
+    // Índice sin receta (copias de las primeras versiones): los registros de un archivo van seguidos desde su ARCHIVO
+    bool PorPosicion(EntradaIndice e)
+    {
+        int parte = e.Parte, antes = restaurados + omitidos;
+        long pos = e.Pos;
+        do
+        {
+            if (L.Partes.ContainsKey(parte) && pos >= L.Longitud(parte)) { parte++; pos = F.CAB_PARTE; }
+            Registro r = L.Leer(parte, pos);
+            if (r == null || !r.CrcOk || (r.Clase == F.ARCHIVO) != (a == null)) break;
+            if (r.Clase == F.ARCHIVO) { Empezar(r); if (a == null || a.Saltar) break; }
+            else if (r.Clase == F.FIN_ARCHIVO) Terminar(r);
+            else Datos(r);
+            pos += F.CAB_REG + r.Datos.Length;
+        } while (a != null);
+        if (a != null) Cerrar(null);
+        return restaurados + omitidos == antes + 1;
+    }
+
+    // Al final: crear archivos dentro de una carpeta cambia su fecha
+    void FecharCarpetas()
+    {
+        if (Destino != null)
+            for (int i = fechasCarpetas.Count - 1; i >= 0; i--)
+                try { Directory.SetLastWriteTimeUtc(fechasCarpetas[i].Key, F.DeMs(fechasCarpetas[i].Value)); } catch { }
+    }
+
     void Carpeta(Registro r)
     {
         byte[] d = r.Datos;
         if (d.Length < 14) return;
         long mt = (long)F.L64(d, 0);
         string ruta = Encoding.UTF8.GetString(d, 14, Math.Min(F.L16(d, 12), d.Length - 14));
-        if (Solo != null && !Solo.IsMatch(ruta)) return;
+        if ((Solo != null && !Solo.IsMatch(ruta)) || hechos.Contains(ruta)) return;
         string seg = RutaSegura(ruta);
         if (seg == null) { Salida.Aviso("ruta no válida, se omite: " + ruta); return; }
         carpetasVistas.Add(ruta);
@@ -1073,7 +1137,7 @@ class Restaurador
         a.Ruta = Encoding.UTF8.GetString(d, 26, Math.Min(F.L16(d, 24), d.Length - 26));
         vistos.Add(a.Ruta);
         a.Huella = Sha.Nuevo();
-        if (Solo != null && !Solo.IsMatch(a.Ruta)) { a.Saltar = true; return; }
+        if ((Solo != null && !Solo.IsMatch(a.Ruta)) || hechos.Contains(a.Ruta)) { a.Saltar = true; return; }
         string seg = RutaSegura(a.Ruta);
         if (seg == null) { Salida.Aviso("ruta no válida, se omite: " + a.Ruta); a.Saltar = true; return; }
         if (Destino == null) return;
@@ -1311,7 +1375,7 @@ class Restaurador
             if (ok)
             {
                 restaurados++;
-                Salida.Linea((Destino != null ? "X " : "RECETA ") + e.Ruta + " (reconstruido con la receta)");
+                Salida.Linea((Destino != null ? "X " : "RECETA ") + e.Ruta + (directo ? "" : " (reconstruido con la receta)"));
             }
         }
     }

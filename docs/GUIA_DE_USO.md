@@ -81,7 +81,7 @@ Todas las órdenes aceptan `--pausa`, que espera a que se pulse Intro antes de c
 
 - `listar` muestra tamaño, fecha, tipo y ruta de cada archivo. Sin índice, recorre las partes.
 - `verificar` descomprime todo y comprueba la huella SHA-256 de cada archivo, sin escribir nada.
-- `extraer` restaura en `destino`, con las fechas originales. Sin `destino` hace «Extraer aquí»: crea una carpeta con el nombre de la copia junto a ella (por ejemplo `Fotos (2)` si `Fotos` ya existe) y la indica con una línea `DESTINO`. `--no-sobrescribir` respeta los archivos que ya existen. `--solo patrón` restaura solo lo que coincide, por ejemplo `--solo "Fotos/*"`.
+- `extraer` restaura en `destino`, con las fechas originales. Sin `destino` hace «Extraer aquí»: crea una carpeta con el nombre de la copia junto a ella (por ejemplo `Fotos (2)` si `Fotos` ya existe) y la indica con una línea `DESTINO`. `--no-sobrescribir` respeta los archivos que ya existen. `--solo patrón` restaura solo lo que coincide, por ejemplo `--solo "Fotos/*"`; con el índice `.ccbx` va directo a esos archivos sin leer toda la copia.
 
 ## 4. Restaurar desde el navegador
 

@@ -79,6 +79,14 @@ Copy-Item "$copias\*" $dan
 $f = "$dan\Prueba.002.ccb"; $bytes = [IO.File]::ReadAllBytes($f); $bytes[[int]($bytes.Length / 2)] = $bytes[[int]($bytes.Length / 2)] -bxor 0xFF; [IO.File]::WriteAllBytes($f, $bytes)
 $r = Ccb verificar "$dan\Prueba.001.ccb"
 Comprobar 'byte alterado: se detecta y solo afecta a algunos archivos' ($r.Rc -eq 1 -and $r.Resumen -match 'correctos=(\d+)' -and [int]$Matches[1] -ge 8) ($r.Salida -join ' | ')
+# --solo va directo a lo pedido: un daño en otro archivo no le afecta ni da avisos, y lo dañado se sigue detectando
+$sd = Join-Path $Trabajo 'solo_danada'
+$r = Ccb extraer "$dan\Prueba.ccbx" $sd --solo leer.txt
+Comprobar 'extraer --solo: no lee los datos de otros archivos (dañados)' ($r.Rc -eq 0 -and [IO.File]::ReadAllText("$sd\Datos\leer.txt") -eq 'solo lectura' -and ($r.Salida -contains 'X Datos/leer.txt')) ($r.Salida -join ' | ')
+$r = Ccb extraer "$dan\Prueba.ccbx" $sd --solo '*'
+$t = Ccb extraer "$dan\Prueba.ccbx" (Join-Path $Trabajo 'todo_danada')
+$n = [regex]::Match($t.Resumen, 'restaurados=(\d+) carpetas=(\d+) danados=(\d+)').Value
+Comprobar 'extraer --solo con daños: mismo resultado que la lectura completa' ($r.Rc -eq 1 -and $n -and $r.Resumen.Contains($n) -and -not (Compare-Object (Huellas $sd | Where-Object { $_ -notmatch '\.incompleto ' }) (Huellas (Join-Path $Trabajo 'todo_danada') | Where-Object { $_ -notmatch '\.incompleto ' }))) ("$n / " + ($r.Salida -join ' | '))
 Remove-Item "$dan\Prueba.003.ccb"
 $rd = Join-Path $Trabajo 'rest_danada'
 $r = Ccb extraer "$dan\Prueba.001.ccb" $rd
@@ -119,6 +127,20 @@ $md = Join-Path $mal 'destino'
 $r = Ccb extraer "$mal\Mala.001.ccb" $md
 $fuera = (Test-Path "$mal\fuera.txt") -or (Test-Path "$Trabajo\fuera.txt") -or (Test-Path "$Trabajo\fuera2.txt") -or (Test-Path 'C:\Windows\malo.txt')
 Comprobar 'rutas peligrosas: se rechazan y no se escribe fuera del destino' (-not $fuera -and @($r.Salida | Where-Object { $_ -like '*ruta no válida*' }).Count -eq 3 -and (Test-Path "$md\bien.txt"))
+
+# ---------------------------------------------------------------- 5. --solo con un índice de la revisión 1 (sin receta)
+$viejo = Join-Path $Trabajo 'viejo'
+New-Item -ItemType Directory $viejo | Out-Null
+Copy-Item "$copias\*" $viejo
+$x = [IO.File]::ReadAllBytes("$viejo\Prueba.ccbx")
+$d = New-Object IO.Compression.DeflateStream((New-Object IO.MemoryStream(, [byte[]]$x[40..($x.Length - 1)])), [IO.Compression.CompressionMode]::Decompress)
+$m = New-Object IO.MemoryStream; $d.CopyTo($m); $cuerpo = $m.ToArray()
+$fin = 0; for ($i = 0; $i -lt [BitConverter]::ToUInt32($x, 28); $i++) { $fin += 33 + [BitConverter]::ToUInt16($cuerpo, $fin + 31) }   # tras la última entrada empieza RCT1
+$m = New-Object IO.MemoryStream; $d = New-Object IO.Compression.DeflateStream($m, [IO.Compression.CompressionMode]::Compress, $true); $d.Write($cuerpo, 0, $fin); $d.Dispose(); $c = $m.ToArray()
+[IO.File]::WriteAllBytes("$viejo\Prueba.ccbx", [byte[]]($x[0..31] + [BitConverter]::GetBytes([uint32]$c.Length) + [BitConverter]::GetBytes([CrcPrueba]::Calc($c)) + $c))
+$rv = Join-Path $Trabajo 'rest_viejo'
+$r = Ccb extraer "$viejo\Prueba.ccbx" $rv --solo '*'
+Comprobar 'extraer --solo sin receta: contenido, atributos, fechas y carpetas idénticos' ($r.Rc -eq 0 -and $fin -lt $cuerpo.Length -and -not (Compare-Object $a (Huellas $rv))) ($r.Salida -join ' | ')
 
 Remove-Item -LiteralPath $Trabajo -Recurse -Force -ErrorAction SilentlyContinue
 if ($script:Fallos) { Write-Host "`n$($script:Fallos) prueba(s) fallida(s)." -ForegroundColor Red; exit 1 }
