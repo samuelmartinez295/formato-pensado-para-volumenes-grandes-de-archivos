@@ -140,7 +140,7 @@ El byte alto es la categoría y el bajo la posición de la extensión en su list
 | 0x07 | Audio sin comprimir | Sí | wav aiff aif |
 | 0x08 | Audio comprimido | No | mp3 aac m4a ogg opus flac wma |
 | 0x09 | Vídeo | No | mp4 mkv avi mov wmv webm m4v mpg mpeg |
-| 0x0A | Archivo comprimido | No | zip 7z rar gz tgz xz zst bz2 cab ccb lz4 jar apk |
+| 0x0A | Archivo comprimido | No | zip 7z rar gz tgz xz zst bz2 cab ccb lz4 jar apk gguf |
 | 0x0B | Programa | Sí | exe dll sys msi ocx |
 | 0x0C | Base de datos o correo | Sí | db sqlite mdb accdb pst ost dbf sdf |
 | 0x0D | Imagen de disco | Sí | iso vhd vhdx vmdk img qcow2 |

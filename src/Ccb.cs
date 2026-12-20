@@ -64,6 +64,16 @@ static class Sha
 #endif
 }
 
+// Nivel máximo de Deflate: .NET Framework no tiene ninguno mayor que Optimal; .NET 6 y posteriores, sí (SmallestSize).
+static class Niveles
+{
+#if NETCOREAPP
+    public static readonly CompressionLevel Maximo = CompressionLevel.SmallestSize;
+#else
+    public static readonly CompressionLevel Maximo = CompressionLevel.Optimal;
+#endif
+}
+
 static class Crc32
 {
     static readonly uint[] Tabla = Crear();
@@ -105,7 +115,7 @@ static class Tipos
         Cat(0x07, true, "Audio sin comprimir", "wav aiff aif");
         Cat(0x08, false, "Audio comprimido", "mp3 aac m4a ogg opus flac wma");
         Cat(0x09, false, "Vídeo", "mp4 mkv avi mov wmv webm m4v mpg mpeg");
-        Cat(0x0A, false, "Archivo comprimido", "zip 7z rar gz tgz xz zst bz2 cab ccb lz4 jar apk");
+        Cat(0x0A, false, "Archivo comprimido", "zip 7z rar gz tgz xz zst bz2 cab ccb lz4 jar apk gguf");
         Cat(0x0B, true, "Programa", "exe dll sys msi ocx");
         Cat(0x0C, true, "Base de datos o correo", "db sqlite mdb accdb pst ost dbf sdf");
         Cat(0x0D, true, "Imagen de disco", "iso vhd vhdx vmdk img qcow2");
@@ -1494,7 +1504,9 @@ static class Programa
             {
                 case "--nivel":
                     string n = args[++i].ToLowerInvariant();
-                    c.Nivel = n == "rapido" ? CompressionLevel.Fastest : CompressionLevel.Optimal;
+                    c.Nivel = n == "rapido" ? CompressionLevel.Fastest : n == "maximo" ? Niveles.Maximo : CompressionLevel.Optimal;
+                    if (n == "maximo" && Niveles.Maximo == CompressionLevel.Optimal)
+                        Salida.Linea("NOTA --nivel maximo comprime igual que normal en esta versión de ccb (.NET Framework); la de .NET 8 sí comprime más.");
                     break;
                 case "--parte":
                     long mb = long.Parse(args[++i], CultureInfo.InvariantCulture);

@@ -10,6 +10,7 @@ from __future__ import annotations
 import csv
 import json
 import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -152,6 +153,24 @@ class PruebasRegresionCcb(Base):
         r = M.medir(c, CCB, self.tmp / "m", 1)
         self.assertTrue(r.ok)
         self.assertLessEqual(r.tamano, 1.01 * r.original + 64 * 1024)
+
+    def test_nivel_maximo(self):
+        """Con .NET 8, maximo ocupa menos que normal; con .NET Framework no hay nivel mayor y CCB lo dice."""
+        c = D.generar("unicos", self.tmp / "n", 0.1)
+        tam, salida = {}, {}
+        for nivel in ("normal", "maximo"):
+            d = self.tmp / f"nivel-{nivel}"
+            d.mkdir()
+            r = subprocess.run(FM.orden_ccb() + ["crear", str(d / "c"), "--nivel", nivel, "-C", str(c.ruta.parent), c.ruta.name],
+                               capture_output=True, text=True, encoding="utf-8", errors="replace")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            tam[nivel], salida[nivel] = sum(p.stat().st_size for p in d.glob("*.ccb")), r.stdout
+        self.assertNotIn("NOTA", salida["normal"])
+        if "NOTA --nivel maximo" in salida["maximo"]:
+            self.assertTrue(FM.ES_WINDOWS, "solo la compilación de .NET Framework puede quedarse en normal")
+            self.assertEqual(tam["maximo"], tam["normal"])
+        else:
+            self.assertLess(tam["maximo"], tam["normal"])
 
     def test_recupera_tras_dano(self):
         c = D.generar("versiones", self.tmp / "r", 0.1)

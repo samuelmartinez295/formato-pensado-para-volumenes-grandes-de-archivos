@@ -142,6 +142,20 @@ $rv = Join-Path $Trabajo 'rest_viejo'
 $r = Ccb extraer "$viejo\Prueba.ccbx" $rv --solo '*'
 Comprobar 'extraer --solo sin receta: contenido, atributos, fechas y carpetas idénticos' ($r.Rc -eq 0 -and $fin -lt $cuerpo.Length -and -not (Compare-Object $a (Huellas $rv))) ($r.Salida -join ' | ')
 
+# ---------------------------------------------------------------- 6. --nivel maximo y tipos que no se comprimen
+$nv = Join-Path $Trabajo 'niveles'
+New-Item -ItemType Directory "$nv\o" | Out-Null
+$texto = $sb.ToString().Substring(0, 2000000)
+[IO.File]::WriteAllText("$nv\o\datos.csv", $texto); [IO.File]::WriteAllText("$nv\o\modelo.gguf", $texto)
+$r = Ccb crear "$nv\n" --nivel normal -C "$nv\o" datos.csv
+$m = Ccb crear "$nv\m" --nivel maximo -C "$nv\o" datos.csv
+$tn = (Get-Item "$nv\n.001.ccb").Length; $tm = (Get-Item "$nv\m.001.ccb").Length
+$nota = [bool]($m.Salida -like 'NOTA --nivel maximo*')
+Comprobar '--nivel maximo: comprime más que normal, o avisa de que no puede' ($r.Rc -eq 0 -and $m.Rc -eq 0 -and -not ($r.Salida -like 'NOTA*') -and $(if ($nota) { $tm -eq $tn } else { $tm -lt $tn })) "normal=$tn maximo=$tm nota=$nota"
+$r = Ccb crear "$nv\g" -C "$nv\o" modelo.gguf
+$v = Ccb extraer "$nv\g.ccbx" "$nv\r"
+Comprobar 'gguf: se guarda sin comprimir y se restaura idéntico' ($r.Rc -eq 0 -and $v.Rc -eq 0 -and (Get-Item "$nv\g.001.ccb").Length -gt 2000000 -and (Get-FileHash "$nv\r\modelo.gguf").Hash -eq (Get-FileHash "$nv\o\modelo.gguf").Hash) ($r.Salida -join ' | ')
+
 Remove-Item -LiteralPath $Trabajo -Recurse -Force -ErrorAction SilentlyContinue
 if ($script:Fallos) { Write-Host "`n$($script:Fallos) prueba(s) fallida(s)." -ForegroundColor Red; exit 1 }
 Write-Host "`nTodas las pruebas pasan." -ForegroundColor Green

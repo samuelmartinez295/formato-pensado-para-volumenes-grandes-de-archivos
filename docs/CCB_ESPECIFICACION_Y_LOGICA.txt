@@ -240,7 +240,7 @@ Orden de los registros:
   0x09  Vídeo                       no          mp4 mkv avi mov wmv webm m4v
                                                 mpg mpeg
   0x0A  Archivo comprimido          no          zip 7z rar gz tgz xz zst bz2
-                                                cab ccb lz4 jar apk
+                                                cab ccb lz4 jar apk gguf
   0x0B  Programa                    sí          exe dll sys msi ocx
   0x0C  Base de datos o correo      sí          db sqlite mdb accdb pst ost
                                                 dbf sdf
@@ -317,7 +317,9 @@ Uso:
   --parte MB      Tamaño máximo de cada parte. Por defecto 4000. 0 = una
                   sola parte sin límite. Mínimo 8.
   --nivel         rapido = Deflate más rápido (2,4 veces más rápido, un 1 %
-                  más grande); normal y maximo = Deflate óptimo.
+                  más grande); normal = Deflate óptimo; maximo = el nivel
+                  más alto de Deflate con .NET 8. Con .NET Framework no
+                  existe: comprime igual que normal y avisa con NOTA.
   --sin-solido    No juntar los archivos pequeños en paquetes (la copia
                   queda en la versión 1).
   --desde         Solo archivos modificados después de esa fecha (copias
