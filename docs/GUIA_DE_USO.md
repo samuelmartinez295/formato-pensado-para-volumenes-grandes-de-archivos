@@ -60,7 +60,7 @@ RESUMEN archivos=3 carpetas=1 original=408899 ocupado=344731 duplicado=0 partes=
 
 | Opción | Por defecto | Qué hace |
 |---|---|---|
-| `--nivel rapido\|normal\|maximo` | `normal` | Nivel de Deflate. `rapido` es unas 2,4 veces más rápido y ocupa en torno a un 1 % más. Hoy `maximo` comprime igual que `normal`, porque .NET Framework 4.5 no tiene un nivel mayor. |
+| `--nivel rapido\|normal\|maximo` | `normal` | Nivel de Deflate. `rapido` es unas 2,4 veces más rápido y ocupa en torno a un 1 % más. `maximo` solo comprime más en la versión de .NET 8 (Linux, macOS): un 8 % menos con texto y un 5 % con archivos pequeños, pero tarda hasta 3 veces más. `ccb.exe` para Windows usa .NET Framework, que no tiene un nivel mayor: comprime igual que `normal` y avisa con una línea `NOTA`. |
 | `--parte MB` | `4000` | Tamaño máximo de cada parte. Con 4000, cada parte cabe en un USB con FAT32. El mínimo es 8, y con `0` se escribe una sola parte, sin límite. |
 | `--sin-solido` | (desactivada) | No agrupa los archivos pequeños en paquetes. La copia queda en la versión 1, que pueden leer las versiones antiguas de `ccb` y de la página. |
 | `--hilos N` | núcleos del equipo | Hilos que cortan y comprimen en paralelo. |

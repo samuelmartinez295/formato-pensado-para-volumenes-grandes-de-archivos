@@ -64,6 +64,27 @@ Los archivos comprimibles de menos de 256 KiB se agrupan y se comprimen juntos e
 - **Compatibilidad:** la copia solo es versión 2 si tiene paquetes. Un `ccb` antiguo rechaza la versión 2 con un mensaje claro, en lugar de restaurar mal. Con `--sin-solido` se crea una copia versión 1, legible por versiones antiguas.
 - El resto de conjuntos no cambia: sus archivos superan los 256 KiB o no se comprimen.
 
+## Nivel máximo y modelos de IA
+
+**`--nivel maximo`** hacía lo mismo que `normal`. Con .NET 8 ahora usa `SmallestSize`. Medido en la CI (Linux, escala 0,1 y una sola pasada, así que los tiempos son orientativos):
+
+| Conjunto | `normal` | `maximo` | Cambio | Comprimir |
+|---|---:|---:|---:|---:|
+| Texto (3,0 MB) | 441 KB | 407 KB | −8 % | 0,07 s → 0,20 s |
+| Archivos pequeños | 111 KB | 105 KB | −5 % | 0,08 s → 0,09 s |
+| Resto de conjuntos | | | menos del 1 % | hasta 1,4 veces más |
+
+.NET Framework no tiene un nivel mayor que `Optimal`: `ccb.exe` para Windows comprime igual y avisa con una línea `NOTA`.
+
+**Modelos `gguf`:** se guardan tal cual. Medido en un i5-10210U con modelos cuantizados (Q4_K_M):
+
+| Modelo | Antes | Ahora |
+|---|---:|---:|
+| 533 MB | −1,7 %, 39-42 s de procesador (6,2-6,7 s de reloj) | 0 %, 5,4-5,6 s (2,2 s) |
+| 1.281 MB | −0,7 %, 102 s de procesador (16,8 s de reloj) | 0 %, 15 s (5,2 s) |
+
+**`safetensors` se sigue comprimiendo**, porque suele llevar pesos sin cuantizar y esos sí se reducen. Con pesos sintéticos (distribución normal por capas, 24 MB): F32 −7 %, F16 −8 %, BF16 −21 %. Falta comprobarlo con un modelo real. Un `gguf` sin cuantizar perdería una reducción parecida.
+
 ## Copias de más de 10 GB
 
 Medido con el conjunto `grande` (12 GiB: un vídeo de 3 GiB, 3 GiB de datos comprimibles, una copia de esa carpeta y una versión desplazada, con las repeticiones a más de 3 GB de distancia). Resultados completos en [pruebas/resultados/grande/RESULTADOS.md](../pruebas/resultados/grande/RESULTADOS.md). Se repite con `python pruebas/comparativa/comparar.py --conjuntos grande --repeticiones 1`.

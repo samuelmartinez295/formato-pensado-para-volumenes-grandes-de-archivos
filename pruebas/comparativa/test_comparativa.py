@@ -168,7 +168,8 @@ class PruebasRegresionCcb(Base):
         self.assertNotIn("NOTA", salida["normal"])
         if "NOTA --nivel maximo" in salida["maximo"]:
             self.assertTrue(FM.ES_WINDOWS, "solo la compilación de .NET Framework puede quedarse en normal")
-            self.assertEqual(tam["maximo"], tam["normal"])
+            # Margen: NTFS da con 1-3 ms de retraso la fecha de una carpeta recién escrita, y el índice comprimido varía algún byte
+            self.assertAlmostEqual(tam["maximo"], tam["normal"], delta=64)
         else:
             self.assertLess(tam["maximo"], tam["normal"])
 

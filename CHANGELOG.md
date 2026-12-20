@@ -10,6 +10,8 @@
 - **Instalación tan sencilla como WinRAR:** instalador de Windows (sin administrador) con «Comprimir con CCB» y «Extraer aquí con CCB» en el botón derecho, doble clic en las copias, PATH y menú Inicio. También versión portable con `Instalar.cmd`, instalación sin descargas desde el código y paquetes para Linux y macOS con `instalar.sh`. Se publican en Releases con GitHub Actions.
 - Órdenes nuevas: `ccb comprimir <carpeta>` (crea la copia junto a la carpeta) y `ccb extraer <copia>` sin destino («extraer aquí»). Opción `--pausa`.
 - `extraer --solo` va directo a los archivos pedidos con el índice `.ccbx`, en lugar de leer todas las partes. Sacar un archivo de 849 bytes de una copia de 4,9 GB en un USB pasa de 55-61 s a 0,2 s. Funciona también con copias sin receta. Si algo está dañado, vuelve a la lectura completa solo para lo que falte.
+- `--nivel maximo` ya comprime más que `normal` en la versión de .NET 8. En `ccb.exe` para Windows (.NET Framework) no existe un nivel mayor, y ahora lo dice con una línea `NOTA` en lugar de callarlo.
+- Los modelos `gguf` se guardan sin intentar comprimirlos: crear la copia de un modelo de 1,28 GB baja de 102 s a 15 s de procesador, y la copia ocupa un 0,7 % más.
 - Partes de 4000 MB por defecto (`--parte 0` = una sola parte).
 - Extracción en paralelo: con 12 GiB, de 115 s a 45 s.
 - Compilación multiplataforma con .NET 8 (`src/ccb.csproj`) para Linux y macOS.
